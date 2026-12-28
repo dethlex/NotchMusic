@@ -198,9 +198,10 @@ final class NotchWindowController {
 
     #if DEBUG
     private var debugStatusSink: AnyCancellable?
+    private var debugFavoriteSink: AnyCancellable?
 
     /// Developer hooks, driven from a terminal with `notifyutil -p <name>`: hold the panel open, press play/pause
-    /// and dump the panel's real contents to a PNG, so the live app can be checked without screen recording or
+    /// or the star and dump the panel's real contents to a PNG, so the live app can be checked without screen recording or
     /// moving the pointer.
     private func installDebugHooks() {
         var token: Int32 = 0
@@ -217,6 +218,15 @@ final class NotchWindowController {
                 guard let self else { return }
                 Task { await self.model.controller.togglePlayPause() }
             }
+        }
+        notify_register_dispatch("local.notchmusic.debug.favorite", &token, .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.model.controller.toggleFavorite() }
+            }
+        }
+        debugFavoriteSink = model.player.$isFavorite.sink { [log] favorite in
+            log.info("favorite shown: \(String(describing: favorite), privacy: .public)")
         }
         debugStatusSink = model.player.$status.sink { [log] status in
             log.info("status shown: \(String(describing: status), privacy: .public)")

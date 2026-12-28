@@ -41,6 +41,7 @@ private final class FakeMusicBridge: MusicBridge {
     func nextTrack() async throws { try await command("nextTrack") }
     func backTrack() async throws { try await command("backTrack") }
     func setPosition(_ seconds: TimeInterval) async throws { try await command("setPosition(\(Int(seconds)))") }
+    func setFavorite(_ favorite: Bool) async throws { try await command("setFavorite(\(favorite))") }
 }
 
 @MainActor
@@ -55,7 +56,8 @@ final class MusicControllerTests: XCTestCase {
         running = true
         controller = MusicController(
             bridge: bridge, isMusicRunning: { [unowned self] in self.running }, now: { [t0] in t0 },
-            pollInterval: .milliseconds(20), artworkRetryDelay: .milliseconds(20), settleInterval: .milliseconds(10)
+            pollInterval: .milliseconds(20), artworkRetryDelay: .milliseconds(20), settleInterval: .milliseconds(10),
+            favoriteSettleInterval: .milliseconds(5)
         )
     }
 
@@ -63,8 +65,128 @@ final class MusicControllerTests: XCTestCase {
         TrackInfo(title: title, artist: "Band", album: "LP", duration: duration)
     }
 
-    private func setLive(_ status: PlaybackStatus, _ track: TrackInfo?, position: TimeInterval = 72) {
-        bridge.live = .success(LiveSnapshot(snapshot: PlayerSnapshot(status: status, track: track), position: position))
+    private func setLive(
+        _ status: PlaybackStatus, _ track: TrackInfo?, position: TimeInterval = 72, favorite: Bool? = false
+    ) {
+        bridge.live = .success(LiveSnapshot(
+            snapshot: PlayerSnapshot(status: status, track: track), position: position, isFavorite: favorite
+        ))
+    }
+
+    // MARK: - Favorite
+
+    private var shownFavorites: [Bool?] = []
+    private var favoriteSink: AnyCancellable?
+
+    private func watchShownFavorites() {
+        shownFavorites = []
+        favoriteSink = controller.state.$isFavorite.dropFirst().sink { [unowned self] in self.shownFavorites.append($0) }
+    }
+
+    func testRefreshShowsWhetherTheTrackIsFavorite() async {
+        setLive(.paused, track(), favorite: true)
+        await controller.refresh()
+        XCTAssertEqual(controller.state.isFavorite, true)
+
+        setLive(.paused, track(), favorite: nil)
+        await controller.refresh()
+        XCTAssertNil(controller.state.isFavorite)
+    }
+
+    func testToggleFavoriteIsShownBeforeMusicAnswers() async {
+        setLive(.paused, track(), favorite: false)
+        await controller.refresh()
+        var shownDuringCommand: Bool?
+        bridge.onCommand = { [unowned self] in
+            shownDuringCommand = self.controller.state.isFavorite
+            self.setLive(.paused, self.track(), favorite: true)
+        }
+        await controller.toggleFavorite()
+        XCTAssertEqual(shownDuringCommand, true)
+        XCTAssertEqual(bridge.count("setFavorite(true)"), 1)
+        XCTAssertEqual(controller.state.isFavorite, true)
+    }
+
+    func testToggleRemovesFavorite() async {
+        setLive(.playing, track(), favorite: true)
+        await controller.refresh()
+        bridge.onCommand = { [unowned self] in self.setLive(.playing, self.track(), favorite: false) }
+        await controller.toggleFavorite()
+        XCTAssertEqual(bridge.count("setFavorite(false)"), 1)
+        XCTAssertEqual(controller.state.isFavorite, false)
+    }
+
+    func testFavoriteThatMusicShowsLateDoesNotFlickerBack() async {
+        setLive(.paused, track(), favorite: false)
+        await controller.refresh()
+        var answers = 0
+        bridge.onFetchLive = { [unowned self] in
+            answers += 1
+            if answers == 4 { self.setLive(.paused, self.track(), favorite: true) }
+        }
+        watchShownFavorites()
+        await controller.toggleFavorite()
+        XCTAssertEqual(Set(shownFavorites), [true])
+        XCTAssertEqual(controller.state.isFavorite, true)
+        XCTAssertGreaterThanOrEqual(answers, 4)
+    }
+
+    func testFavoriteThatMusicRefusesFallsBack() async {
+        setLive(.paused, track(), favorite: false)
+        await controller.refresh()
+        await controller.toggleFavorite()
+        XCTAssertEqual(bridge.count("setFavorite(true)"), 1)
+        XCTAssertEqual(controller.state.isFavorite, false)
+    }
+
+    func testFailedFavoriteCommandShowsWhatMusicReports() async {
+        setLive(.paused, track(), favorite: false)
+        await controller.refresh()
+        bridge.commandError = .failed("x")
+        await controller.toggleFavorite()
+        XCTAssertEqual(controller.state.isFavorite, false)
+    }
+
+    func testFavoriteCannotBeToggledWhileUnknown() async {
+        setLive(.paused, track(), favorite: nil)
+        await controller.refresh()
+        await controller.toggleFavorite()
+        XCTAssertEqual(bridge.count("setFavorite(true)") + bridge.count("setFavorite(false)"), 0)
+        XCTAssertNil(controller.state.isFavorite)
+    }
+
+    func testAnotherTrackForgetsTheFavoriteFlag() async {
+        setLive(.playing, track(), favorite: true)
+        await controller.refresh()
+        await controller.handlePlayerInfo([
+            "Player State": "Playing", "Name": "Next", "Artist": "Band", "Album": "LP", "Total Time": 200_000,
+        ])
+        XCTAssertNil(controller.state.isFavorite)
+    }
+
+    func testNotificationForTheSameTrackKeepsTheFavoriteFlag() async {
+        setLive(.playing, track(), favorite: true)
+        await controller.refresh()
+        await controller.handlePlayerInfo([
+            "Player State": "Paused", "Name": "Song", "Artist": "Band", "Album": "LP", "Total Time": 223_000,
+        ])
+        XCTAssertEqual(controller.state.isFavorite, true)
+    }
+
+    func testFavoriteOfThePreviousTrackIsNotCarriedOver() async {
+        setLive(.playing, track(), favorite: false)
+        await controller.refresh()
+        bridge.onCommand = { [unowned self] in self.setLive(.playing, self.track("Next"), favorite: false) }
+        await controller.toggleFavorite()
+        XCTAssertEqual(controller.state.track?.title, "Next")
+        XCTAssertEqual(controller.state.isFavorite, false)
+    }
+
+    func testQuittingMusicHidesTheStar() async {
+        setLive(.playing, track(), favorite: true)
+        await controller.refresh()
+        controller.musicDidTerminate()
+        XCTAssertNil(controller.state.isFavorite)
     }
 
     func testReadingLagDoesNotMoveThePositionBack() async {

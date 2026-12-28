@@ -7,6 +7,8 @@ enum MusicBridgeError: Error, Equatable {
 struct LiveSnapshot: Equatable {
     var snapshot: PlayerSnapshot
     var position: TimeInterval
+    /// nil when Music does not say (nothing loaded, a stream).
+    var isFavorite: Bool? = nil
 }
 
 /// The only door to the Music app. Callers must check that Music is running first.
@@ -17,4 +19,5 @@ protocol MusicBridge: Sendable {
     func nextTrack() async throws
     func backTrack() async throws
     func setPosition(_ seconds: TimeInterval) async throws
+    func setFavorite(_ favorite: Bool) async throws
 }

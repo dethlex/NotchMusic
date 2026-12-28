@@ -1,6 +1,7 @@
 import Foundation
 
-/// Decodes the list returned by the live-state AppleScript: {state, name, artist, album, duration, position}.
+/// Decodes the list returned by the live-state AppleScript:
+/// {state, name, artist, album, duration, position, favorited}.
 enum LiveReply {
     static let notRunningMarker = "not running"
 
@@ -25,9 +26,17 @@ enum LiveReply {
             album: reply.atIndex(4)?.stringValue ?? "",
             duration: max(0, reply.atIndex(5)?.doubleValue ?? 0)
         )
+        // A stream reports the flag as well, but setting it does nothing.
+        let isFavorite: Bool?
+        switch track.duration > 0 ? reply.atIndex(7)?.stringValue : nil {
+        case "true": isFavorite = true
+        case "false": isFavorite = false
+        default: isFavorite = nil
+        }
         return LiveSnapshot(
             snapshot: PlayerSnapshot(status: status, track: track),
-            position: max(0, reply.atIndex(6)?.doubleValue ?? 0)
+            position: max(0, reply.atIndex(6)?.doubleValue ?? 0),
+            isFavorite: isFavorite
         )
     }
 }

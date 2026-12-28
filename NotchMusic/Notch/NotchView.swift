@@ -164,6 +164,26 @@ struct NotchView: View {
             }
             controlButton("forward.fill", size: 17, label: "Вперёд") { await model.controller.next() }
         }
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .trailing) { favoriteButton }
+    }
+
+    // Sits under the gear; the playback buttons stay centred under the notch.
+    @ViewBuilder private var favoriteButton: some View {
+        if let isFavorite = player.isFavorite {
+            Button {
+                Task { await model.controller.toggleFavorite() }
+            } label: {
+                Image(systemName: isFavorite ? "star.fill" : "star")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(isFavorite ? 1 : 0.75))
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, -6)
+            .accessibilityLabel(isFavorite ? "Убрать из избранного" : "Добавить в избранное")
+        }
     }
 
     private func controlButton(_ symbol: String, size: CGFloat, label: String, action: @escaping () async -> Void) -> some View {

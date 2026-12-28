@@ -11,12 +11,13 @@ enum MusicScripts {
             with timeout of 5 seconds
                 tell application "Music"
                     set s to player state as text
-                    if s is "stopped" then return {s, "", "", "", 0, 0}
+                    if s is "stopped" then return {s, "", "", "", 0, 0, ""}
                     set n to ""
                     set a to ""
                     set al to ""
                     set d to 0
                     set p to 0
+                    set f to ""
                     try
                         set t to current track
                         set n to name of t
@@ -31,9 +32,14 @@ enum MusicScripts {
                     on error number errNum
                         if errNum is -600 or errNum is -609 then error number errNum
                     end try
+                    try
+                        set f to (favorited of current track) as text
+                    on error number errNum
+                        if errNum is -600 or errNum is -609 then error number errNum
+                    end try
                     if d is missing value then set d to 0
                     if p is missing value then set p to 0
-                    return {s, n, a, al, d, p}
+                    return {s, n, a, al, d, p, f}
                 end tell
             end timeout
         on error number errNum
@@ -57,6 +63,10 @@ enum MusicScripts {
     end if
     return missing value
     """
+
+    static func setFavorite(_ favorite: Bool) -> String {
+        "set favorited of current track to \(favorite)"
+    }
 
     static func command(_ command: String) -> String {
         """
