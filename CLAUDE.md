@@ -1,0 +1,81 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+NotchMusic is a macOS app with no Dock icon and no status item that controls Apple's Music app from the MacBook notch: a collapsed "ears" view around the notch and a panel that expands on hover.
+
+## Project rules
+
+- **Everything is in English**: interface strings, code comments, commit messages, pull requests, README and any other documentation. There is no localization. `EnglishInterfaceTests` fails if Cyrillic appears in the app sources or in the automation prompt.
+- **Every finished feature branch ends in a release.** The flow is: feature branch → pull request → squash merge into `main` → `scripts/release.sh`. Nothing is committed to `main` directly.
+- The app never launches Music on its own. Every AppleScript in `MusicScripts` is guarded by `if application "Music" is running`; the only way Music gets started is the "Open Music" button.
+- The only network traffic is the lyrics lookup at lrclib.net, and it carries only title, artist, album and duration with `User-Agent: NotchMusic/1.0`. Do not add other requests or identifying data.
+- `docs/superpowers/` holds local design notes and plans and is gitignored.
+
+## Commands
+
+There is no linter and no package manager; the project has no third-party dependencies.
+
+```bash
+# All tests
+xcodebuild test -project NotchMusic.xcodeproj -scheme NotchMusic -destination 'platform=macOS' -derivedDataPath build/DerivedData > build/logs/test.log 2>&1; grep -E "error:|Executed [0-9]+ tests" build/logs/test.log | tail -5
+
+# One class or one test
+xcodebuild test -project NotchMusic.xcodeproj -scheme NotchMusic -destination 'platform=macOS' -derivedDataPath build/DerivedData -only-testing:NotchMusicTests/MusicControllerTests/testName
+
+# Debug build (the only configuration with the debug hooks below)
+xcodebuild build -project NotchMusic.xcodeproj -scheme NotchMusic -configuration Debug -destination 'platform=macOS' -derivedDataPath build/DerivedData
+```
+
+xcodebuild output is long; always send it to a file under `build/logs/` and grep it.
+
+Products land in `build/DerivedData/Build/Products/<Configuration>/NotchMusic.app`. The copy the owner runs is a `Release` build signed with their certificate and copied to `/Applications/NotchMusic.app` with `ditto`.
+
+### Releasing
+
+```bash
+scripts/release.sh --dry-run   # tests, build, checks and the zip, nothing published; works off main
+scripts/release.sh             # next minor version after the latest v* tag
+scripts/release.sh 2.0         # explicit version
+```
+
+The script refuses to run unless `main` is clean, pushed and not yet released. It runs the tests, builds a universal ad-hoc signed app, verifies it, zips it, creates the tag and the GitHub release with generated notes, then downloads the archive back and compares checksums.
+
+Two choices in it are deliberate, do not undo them:
+
+- **Ad-hoc signing** instead of the owner's Apple Development certificate, whose name contains their Apple ID.
+- **`DEPLOYMENT_POSTPROCESSING=YES`**, which strips debug symbols. Without it the binary carries absolute paths of the build machine, including the user name. The script fails if the bundle contains `/Users/`, the home path, the user name or a debug hook.
+
+The version lives in the git tag: `MARKETING_VERSION` in the project stays as is and the script overrides it (the build number is the commit count).
+
+### Checking the live app
+
+Do not move the user's pointer or capture the screen. Use these instead:
+
+- Render tests (`NotchViewRenderTests`) write every panel state to `build/render/*.png`. `showcase.png` is the README picture; copy it to `docs/screenshot.png` when the panel's look changes.
+- A Debug build listens for Darwin notifications: `notifyutil -p local.notchmusic.debug.pin` (hold the panel open; again to release), `.debug.snapshot` (writes the real panel to `~/Library/Caches/local.notchmusic.app/snapshot.png`), `.debug.toggle` (play/pause) and `.debug.favorite`. The last two act on the real Music app, so leave playback and favorites as you found them.
+- Logs: `/usr/bin/log show --last 30s --info --predicate 'process == "NotchMusic" AND subsystem == "local.notchmusic.app"'` (categories `notch`, `music`, `lyrics`).
+
+Only one instance should run at a time: stop the installed one before launching a Debug build, and start it again afterwards.
+
+## Architecture
+
+`AppDelegate` (in `NotchMusicApp.swift`) wires three objects and does nothing else: `MusicController`, `LyricsStore` and `NotchWindowController`. Unit tests are hosted by the app, so it skips this wiring when it runs under XCTest.
+
+**Music layer (`Music/`, `Model/`).** `MusicController` is the single writer of `PlayerState`, the `ObservableObject` the views read. It talks to Music only through the `MusicBridge` protocol; the real implementation, `AppleScriptMusicBridge`, runs `NSAppleScript` on one dedicated `SerialThread`, and tests substitute a fake. State arrives two ways:
+
+- Track and status changes are pushed by Music as the distributed notification `com.apple.Music.playerInfo` (`PlayerInfoParser`).
+- Position, favorite flag and the rest come from the `live` script (`MusicScripts.live`, parsed by `LiveReply`), polled once a second only while the panel is expanded and music is playing. Nothing is polled while collapsed.
+
+Music answers late, so the controller shows the result of a click before Music confirms it: `expectedStatus` for play/pause and `expectedFavorite` for the star. Answers that still carry the old value are ignored for a bounded number of attempts, then the UI falls back to what Music says. `PlaybackClock` extrapolates the position between polls; a backwards step smaller than `readingLag` is treated as measurement delay, not a seek. Any change here needs both sides covered: the instant response and the late or missing confirmation.
+
+**Lyrics (`Lyrics/`, `Model/SyncedLyrics.swift`).** `LyricsStore` follows the current track in `PlayerState` and asks a `LyricsProvider` (`LRCLIBClient`: exact `/api/get`, then `/api/search` filtered by name and a 2 s duration tolerance). Results, including "no lyrics", are cached in memory. Its `showsLyrics` flag decides the panel height and is kept steady while the next track's lyrics load, so the panel does not jump. `SyncedLyrics` parses LRC and yields the previous/current/next window for a position.
+
+**Notch UI (`Notch/`).** `NotchWindowController` owns a borderless, non-activating `NSPanel` above the menu bar on the built-in display only. Collapsed, the panel ignores mouse events so clicks reach the menu bar; hover is detected with global and local `NSEvent` monitors, not by the window. `NotchGeometry` is the pure, tested source of every rectangle (collapsed, expanded, with and without lyrics). `NotchView` is SwiftUI driven by `NotchViewModel`, `PlayerState` and `LyricsStore`; `SettingsMenu` is the `NSMenu` behind the gear. When there is no screen with a notch, the panel is hidden and lyrics requests are suspended.
+
+## Xcode project notes
+
+- The project uses synchronized folder groups: a new file under `NotchMusic/` or `NotchMusicTests/` is picked up without editing `project.pbxproj`.
+- Info.plist is generated from `INFOPLIST_KEY_*` build settings (the automation prompt text is there, in both configurations).
+- Signing is manual with the owner's Apple Development team so that the permission to control Music survives rebuilds; sandbox and hardened runtime are off. Swift language mode 5, deployment target macOS 14.
+- Tests inject short intervals (`favoriteSettleInterval`, `requestDelay`, `durationGrace`) instead of sleeping; keep new timing code injectable the same way.
