@@ -54,6 +54,14 @@ final class NotchGeometryTests: XCTestCase {
         XCTAssertEqual(wide.expandedRect.midX, 864)
     }
 
+    func testLyricsMakeExpandedRectTaller() throws {
+        var geometry = try geometry()
+        geometry.showsLyrics = true
+        XCTAssertEqual(geometry.expandedRect, CGRect(x: 674, y: 917, width: 380, height: 200))
+        XCTAssertTrue(geometry.shouldStayExpanded(cursor: CGPoint(x: 700, y: 920)))
+        XCTAssertEqual(geometry.collapsedRect, CGRect(x: 728, y: 1085, width: 272, height: 32))
+    }
+
     func testShouldExpand() throws {
         let geometry = try geometry()
         XCTAssertTrue(geometry.shouldExpand(cursor: CGPoint(x: 864, y: 1117), earsVisible: false))

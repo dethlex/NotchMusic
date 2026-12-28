@@ -3,6 +3,7 @@ import SwiftUI
 struct NotchView: View {
     @ObservedObject var model: NotchViewModel
     @ObservedObject var player: PlayerState
+    @ObservedObject var lyrics: LyricsStore
 
     private var earsVisible: Bool { player.status.showsEars }
 
@@ -29,6 +30,7 @@ struct NotchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.35, dampingFraction: 0.82), value: model.isExpanded)
         .animation(.spring(response: 0.35, dampingFraction: 0.82), value: earsVisible)
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: model.expandedSize)
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
@@ -66,6 +68,9 @@ struct NotchView: View {
                         trackRow(track)
                         progressRow
                         controls
+                        if lyrics.showsLyrics {
+                            LyricsLines(lyrics: lyrics.lyrics, clock: player.clock).transition(.opacity)
+                        }
                     }
                     .padding(.top, Self.topPadding)
                 } else {
@@ -213,6 +218,59 @@ private struct EqualizerBars: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: EqualizerBarsView, context: Context) -> CGSize? {
         EqualizerBarsView.size
+    }
+}
+
+/// The previous, current and next line; they slide up as the song moves on.
+private struct LyricsLines: View {
+    let lyrics: SyncedLyrics?
+    let clock: PlaybackClock?
+
+    private static let spacing: CGFloat = 1
+    private static let rowHeight = (NotchGeometry.lyricsHeight - 8 - spacing * 2) / 3
+
+    private struct Row: Identifiable {
+        let id: Int
+        let text: String
+        let isCurrent: Bool
+    }
+
+    private static func rows(_ window: LyricsWindow?) -> [Row] {
+        guard let window else { return [] }
+        let index = window.index ?? -1
+        let current = window.current.flatMap { $0.isEmpty ? nil : $0 } ?? "♪"
+        return [
+            Row(id: index - 1, text: window.previous ?? "", isCurrent: false),
+            Row(id: index, text: current, isCurrent: true),
+            Row(id: index + 1, text: window.next ?? "", isCurrent: false),
+        ]
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: clock?.isPlaying == true ? 0.1 : 1)) { context in
+            let window = lyrics?.window(at: clock?.position(at: context.date) ?? 0)
+            VStack(spacing: Self.spacing) {
+                ForEach(Self.rows(window)) { row in
+                    Text(row.text)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(row.isCurrent ? 1 : 0.4))
+                        .scaleEffect(row.isCurrent ? 1 : 0.92)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        // A long line being sung shrinks before it is cut; its neighbours are only context.
+                        .minimumScaleFactor(row.isCurrent ? 0.8 : 1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: Self.rowHeight)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .bottom).combined(with: .opacity),
+                            removal: .move(edge: .top).combined(with: .opacity)
+                        ))
+                }
+            }
+            .animation(.easeInOut(duration: 0.3), value: window?.index)
+        }
+        .frame(height: NotchGeometry.lyricsHeight - 8)
+        .clipped()
     }
 }
 

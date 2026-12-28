@@ -20,6 +20,8 @@ final class MusicController {
     /// old state; such answers are ignored until it catches up or `confirmExpectedStatus` gives up.
     private var expectedStatus: PlaybackStatus?
     private static let settleAttempts = 8
+    /// Music's answer is a moment old when it arrives; a step back smaller than this is that delay, not a seek.
+    private static let readingLag: TimeInterval = 0.3
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var playerInfoObserver: PlayerInfoObserver?
     private let log = Logger(subsystem: "local.notchmusic.app", category: "music")
@@ -215,8 +217,13 @@ final class MusicController {
         if let track = snapshot.track {
             let sameTrack = track.isSameTrack(as: previousTrack)
             let carried = sameTrack ? state.clock?.position(at: now()) : nil
+            var current = position ?? carried ?? 0
+            if let carried, state.clock?.isPlaying == true, snapshot.status == .playing,
+               current < carried, carried - current < Self.readingLag {
+                current = carried
+            }
             state.clock = PlaybackClock(
-                position: position ?? carried ?? 0,
+                position: current,
                 measuredAt: now(),
                 duration: track.duration,
                 isPlaying: snapshot.status == .playing

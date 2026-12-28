@@ -13,8 +13,11 @@ struct NotchGeometry: Equatable {
     static let expandedWidth: CGFloat = 380
     /// Height of the expanded panel below the notch; the area beside the notch holds the artwork and the gear.
     static let expandedContentHeight: CGFloat = 110
+    /// Extra height for the three lyric lines under the controls.
+    static let lyricsHeight: CGFloat = 58
 
     let notchRect: CGRect
+    var showsLyrics = false
 
     init?(metrics: ScreenMetrics) {
         let width = metrics.frame.width - metrics.auxLeftWidth - metrics.auxRightWidth
@@ -33,7 +36,7 @@ struct NotchGeometry: Equatable {
 
     var expandedRect: CGRect {
         let width = max(Self.expandedWidth, collapsedRect.width)
-        let height = notchRect.height + Self.expandedContentHeight
+        let height = notchRect.height + Self.expandedContentHeight + (showsLyrics ? Self.lyricsHeight : 0)
         return CGRect(x: notchRect.midX - width / 2, y: notchRect.maxY - height, width: width, height: height)
     }
 
