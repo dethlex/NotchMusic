@@ -6,8 +6,8 @@ import ServiceManagement
 final class SettingsMenu: NSObject {
     private let menu = NSMenu()
     private let lyrics: LyricsStore
-    private let lyricsItem = NSMenuItem(title: "Показывать текст песни", action: #selector(toggleLyrics), keyEquivalent: "")
-    private let loginItem = NSMenuItem(title: "Запускать при входе", action: #selector(toggleLogin), keyEquivalent: "")
+    private let lyricsItem = NSMenuItem(title: "Show Lyrics", action: #selector(toggleLyrics), keyEquivalent: "")
+    private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
 
     init(lyrics: LyricsStore) {
         self.lyrics = lyrics
@@ -17,7 +17,7 @@ final class SettingsMenu: NSObject {
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        let quit = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         quit.target = NSApp
         menu.addItem(quit)
     }

@@ -59,9 +59,9 @@ struct NotchView: View {
         Group {
             switch player.status {
             case .notRunning:
-                message("Музыка не запущена", button: "Открыть Музыку") { model.controller.openMusic() }
+                message("Music is not running", button: "Open Music") { model.controller.openMusic() }
             case .noAccess:
-                message("Нет доступа к Музыке", button: "Открыть настройки") { model.controller.openAutomationSettings() }
+                message("No access to Music", button: "Open Settings") { model.controller.openAutomationSettings() }
             case .stopped, .paused, .playing:
                 if let track = player.track {
                     VStack(spacing: 8) {
@@ -75,7 +75,7 @@ struct NotchView: View {
                     .padding(.top, Self.topPadding)
                 } else {
                     VStack(spacing: 10) {
-                        Text("Ничего не играет").font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+                        Text("Not Playing").font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
                         controls
                     }
                     .frame(maxHeight: .infinity)
@@ -101,7 +101,7 @@ struct NotchView: View {
         }
         .buttonStyle(.plain)
         .padding(.trailing, Self.padding - 6)
-        .accessibilityLabel("Настройки")
+        .accessibilityLabel("Settings")
     }
 
     private func message(_ text: String, button: String, action: @escaping () -> Void) -> some View {
@@ -124,7 +124,7 @@ struct NotchView: View {
         HStack(alignment: .bottom, spacing: 12) {
             ArtworkView(image: player.artwork, size: artworkSize)
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title.isEmpty ? "Без названия" : track.title)
+                Text(track.title.isEmpty ? "Untitled" : track.title)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                 Text([track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — "))
@@ -157,12 +157,12 @@ struct NotchView: View {
 
     private var controls: some View {
         HStack(spacing: 28) {
-            controlButton("backward.fill", size: 17, label: "Назад") { await model.controller.previous() }
+            controlButton("backward.fill", size: 17, label: "Previous") { await model.controller.previous() }
             controlButton(player.status == .playing ? "pause.fill" : "play.fill", size: 24,
-                          label: player.status == .playing ? "Пауза" : "Воспроизвести") {
+                          label: player.status == .playing ? "Pause" : "Play") {
                 await model.controller.togglePlayPause()
             }
-            controlButton("forward.fill", size: 17, label: "Вперёд") { await model.controller.next() }
+            controlButton("forward.fill", size: 17, label: "Next") { await model.controller.next() }
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .trailing) { favoriteButton }
@@ -182,7 +182,7 @@ struct NotchView: View {
             }
             .buttonStyle(.plain)
             .padding(.trailing, -6)
-            .accessibilityLabel(isFavorite ? "Убрать из избранного" : "Добавить в избранное")
+            .accessibilityLabel(isFavorite ? "Remove from Favorites" : "Add to Favorites")
         }
     }
 

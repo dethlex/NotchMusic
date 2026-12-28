@@ -16,13 +16,10 @@ playback buttons, favorites, and lyrics that follow the music.
 - **A favorite star** to the right of the buttons: outlined when the track is
   not a favorite, filled when it is.
 - **Lyrics** under the buttons: the previous, current and next line.
-- **A menu under the gear**: «Показывать текст песни» (show lyrics),
-  «Запускать при входе» (launch at login), «Выйти» (quit).
+- **A menu under the gear**: Show Lyrics, Launch at Login, Quit.
 
 The app has no Dock icon and no menu bar icon. To quit, use the gear in the
 expanded panel.
-
-The interface is in Russian only.
 
 ## Requirements
 
@@ -46,8 +43,8 @@ The interface is in Russian only.
    ```
 
 4. Allow NotchMusic to control Music when macOS asks. If you decline, the panel
-   shows «Нет доступа к Музыке» (no access to Music) and a button that opens
-   the right section of System Settings.
+   shows "No access to Music" and a button that opens the right section of
+   System Settings.
 
 The released build is ad-hoc signed, without a developer certificate. Because
 of that, macOS asks for permission to control Music again after you install a
@@ -57,8 +54,8 @@ new version.
 
 Lyrics come from [LRCLIB](https://lrclib.net), an open service. When the track
 changes, the app sends the title, artist, album and duration — nothing else.
-With «Показывать текст песни» unchecked, no requests are sent at all. The app
-makes no other network requests.
+With Show Lyrics unchecked, no requests are sent at all. The app makes no other
+network requests.
 
 Not every song has lyrics: when there are no time-synced lyrics, the panel
 looks the same as without them.
@@ -94,6 +91,7 @@ xcodebuild test -project NotchMusic.xcodeproj -scheme NotchMusic -destination 'p
 
 ## Limitations
 
+- The interface is in English only.
 - External displays are not supported.
 - The collapsed "ears" take about 36 pt of the menu bar on each side of the
   notch and can cover the outermost menu or status item if it sits right next

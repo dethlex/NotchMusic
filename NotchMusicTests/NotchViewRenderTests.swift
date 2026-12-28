@@ -25,7 +25,8 @@ final class NotchViewRenderTests: XCTestCase {
         .appendingPathComponent("build/render")
 
     private func render(
-        _ name: String, expanded: Bool, lyrics: SyncedLyrics? = nil, configure: (PlayerState) -> Void
+        _ name: String, expanded: Bool, lyrics: SyncedLyrics? = nil, isShowcase: Bool = false,
+        configure: (PlayerState) -> Void
     ) async throws {
         let controller = MusicController(bridge: SilentBridge(), isMusicRunning: { false })
         configure(controller.state)
@@ -44,9 +45,11 @@ final class NotchViewRenderTests: XCTestCase {
 
         let view = NotchView(model: model, player: controller.state, lyrics: store)
             .frame(width: 380, height: height)
-            .background(Color(white: 0.55))
-            // Stand-in for the hardware notch, to see what it would cover.
-            .overlay(alignment: .top) { Color(red: 0.25, green: 0.1, blue: 0.1).frame(width: 185, height: 32) }
+            .background(isShowcase ? Color.clear : Color(white: 0.55))
+            // Stand-in for the hardware notch, to see what it would cover; the showcase paints it as it looks.
+            .overlay(alignment: .top) {
+                (isShowcase ? Color.black : Color(red: 0.25, green: 0.1, blue: 0.1)).frame(width: 185, height: 32)
+            }
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         let image = try XCTUnwrap(renderer.nsImage)
@@ -60,8 +63,8 @@ final class NotchViewRenderTests: XCTestCase {
     private func playing(_ state: PlayerState) {
         state.status = .playing
         state.track = TrackInfo(
-            title: "Очень длинное название трека, которое не помещается в одну строку",
-            artist: "Исполнитель", album: "Альбом", duration: 223
+            title: "A very long track title that does not fit on a single line",
+            artist: "Artist", album: "Album", duration: 223
         )
         state.clock = PlaybackClock(position: 72, measuredAt: Date(), duration: 223, isPlaying: false)
         state.isFavorite = false
@@ -69,6 +72,25 @@ final class NotchViewRenderTests: XCTestCase {
             NSColor.systemOrange.setFill()
             rect.fill()
             return true
+        }
+    }
+
+    /// The picture for the README: an invented track on a transparent backdrop.
+    func testRendersShowcase() async throws {
+        let lyrics = SyncedLyrics(lrc: """
+        [01:05.00] Streetlights fade behind the rain
+        [01:10.00] We keep on driving through the night
+        [01:20.00] Until the morning finds us
+        """)
+        try await render("showcase", expanded: true, lyrics: XCTUnwrap(lyrics), isShowcase: true) { state in
+            state.status = .playing
+            state.track = TrackInfo(title: "Midnight Drive", artist: "Harbor Lanes", album: "First Light", duration: 223)
+            state.clock = PlaybackClock(position: 72, measuredAt: Date(), duration: 223, isPlaying: false)
+            state.isFavorite = true
+            state.artwork = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+                NSGradient(colors: [.systemIndigo, .systemPink, .systemOrange])?.draw(in: rect, angle: -60)
+                return true
+            }
         }
     }
 
@@ -81,14 +103,14 @@ final class NotchViewRenderTests: XCTestCase {
             state.isFavorite = true
         }
         let lyrics = SyncedLyrics(lrc: """
-        [01:05.00] Предыдущая строка текста
-        [01:10.00] Текущая строка, которую сейчас поют, и она длиннее панели
-        [01:20.00] Следующая строка
+        [01:05.00] The previous line of the lyrics
+        [01:10.00] The current line, the one being sung right now, and it is wider than the panel
+        [01:20.00] The next line
         """)
         try await render("expanded-lyrics", expanded: true, lyrics: XCTUnwrap(lyrics), configure: playing)
-        let endless = SyncedLyrics(lrc: "[01:10.00] Эта строка не помещается даже в уменьшенном виде, потому что она слишком длинная")
+        let endless = SyncedLyrics(lrc: "[01:10.00] This line does not fit even when scaled down, because it simply goes on for far too long to be shown")
         try await render("expanded-lyrics-endless", expanded: true, lyrics: XCTUnwrap(endless), configure: playing)
-        try await render("expanded-lyrics-intro", expanded: true, lyrics: SyncedLyrics(lrc: "[02:00.00] Первая строка"), configure: playing)
+        try await render("expanded-lyrics-intro", expanded: true, lyrics: SyncedLyrics(lrc: "[02:00.00] The first line"), configure: playing)
         try await render("expanded-radio", expanded: true) { state in
             state.status = .paused
             state.track = TrackInfo(title: "Radio", artist: "", album: "", duration: 0)
