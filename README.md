@@ -1,0 +1,102 @@
+# NotchMusic
+
+Apple Music controls in the MacBook notch: artwork, track title, scrubbing,
+playback buttons, favorites, and lyrics that follow the music.
+
+<img src="docs/screenshot.png" width="380" alt="The expanded NotchMusic panel">
+
+## Features
+
+- **Collapsed**, the notch grows slightly wider: a small artwork on the left,
+  equalizer bars on the right. On pause the bars rest at the bottom; when
+  playback is stopped or Music is closed, nothing is shown.
+- **Hover over the notch** and the panel expands: artwork, title, artist and
+  album, a progress bar you can scrub, and previous, play/pause and next
+  buttons.
+- **A favorite star** to the right of the buttons: outlined when the track is
+  not a favorite, filled when it is.
+- **Lyrics** under the buttons: the previous, current and next line.
+- **A menu under the gear**: «Показывать текст песни» (show lyrics),
+  «Запускать при входе» (launch at login), «Выйти» (quit).
+
+The app has no Dock icon and no menu bar icon. To quit, use the gear in the
+expanded panel.
+
+The interface is in Russian only.
+
+## Requirements
+
+- macOS 14 or later.
+- A MacBook with a notch. The panel lives only on the built-in display; with
+  the lid closed it is hidden.
+- Apple's Music app. Browsers and other players are not supported.
+
+## Installation
+
+1. Download `NotchMusic-<version>.zip` from
+   [Releases](../../releases/latest) and unzip it.
+2. Move `NotchMusic.app` to Applications and launch it.
+3. The app is not notarized, so macOS refuses to open it the first time. Open
+   System Settings → Privacy & Security, find the message about NotchMusic at
+   the bottom and allow it to run. Alternatively, remove the quarantine flag in
+   Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/NotchMusic.app
+   ```
+
+4. Allow NotchMusic to control Music when macOS asks. If you decline, the panel
+   shows «Нет доступа к Музыке» (no access to Music) and a button that opens
+   the right section of System Settings.
+
+The released build is ad-hoc signed, without a developer certificate. Because
+of that, macOS asks for permission to control Music again after you install a
+new version.
+
+## What goes over the network
+
+Lyrics come from [LRCLIB](https://lrclib.net), an open service. When the track
+changes, the app sends the title, artist, album and duration — nothing else.
+With «Показывать текст песни» unchecked, no requests are sent at all. The app
+makes no other network requests.
+
+Not every song has lyrics: when there are no time-synced lyrics, the panel
+looks the same as without them.
+
+## Building from source
+
+There are no third-party dependencies. The build was checked with Xcode 27.3.
+
+```bash
+xcodebuild build -project NotchMusic.xcodeproj -scheme NotchMusic -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/ReleaseData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
+```
+
+The app appears in `build/ReleaseData/Build/Products/Release/NotchMusic.app`.
+This command signs it ad hoc. To keep the permission to control Music across
+rebuilds, open the project in Xcode and set your own development team under
+Signing & Capabilities.
+
+Tests:
+
+```bash
+xcodebuild test -project NotchMusic.xcodeproj -scheme NotchMusic -destination 'platform=macOS' -derivedDataPath build/DerivedData
+```
+
+## How it works
+
+- The window is a borderless `NSPanel` above the menu bar; the interface is
+  SwiftUI. While collapsed, the window lets clicks pass through.
+- The app talks to Music through AppleScript. It never launches Music on its
+  own: every request is made only if Music is already running.
+- Music announces track changes with a notification. The app polls the playback
+  position once a second while the panel is expanded and music is playing;
+  while collapsed it does not poll at all.
+
+## Limitations
+
+- External displays are not supported.
+- The collapsed "ears" take about 36 pt of the menu bar on each side of the
+  notch and can cover the outermost menu or status item if it sits right next
+  to the notch.
+- Music reports a new favorite with a delay of a couple of seconds. The star
+  changes at once and goes back if Music never confirms the change.
