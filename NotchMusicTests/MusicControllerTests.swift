@@ -67,6 +67,35 @@ final class MusicControllerTests: XCTestCase {
         bridge.live = .success(LiveSnapshot(snapshot: PlayerSnapshot(status: status, track: track), position: position))
     }
 
+    func testReadingLagDoesNotMoveThePositionBack() async {
+        var date = t0
+        let ticking = MusicController(bridge: bridge, isMusicRunning: { true }, now: { date })
+        setLive(.playing, track(), position: 10)
+        await ticking.refresh()
+
+        // A second later Music reports a position read a few milliseconds earlier.
+        date = t0.addingTimeInterval(1)
+        setLive(.playing, track(), position: 10.97)
+        await ticking.refresh()
+        XCTAssertEqual(ticking.state.clock?.position(at: date) ?? 0, 11, accuracy: 0.001)
+
+        setLive(.playing, track(), position: 11.2)
+        await ticking.refresh()
+        XCTAssertEqual(ticking.state.clock?.position(at: date) ?? 0, 11.2, accuracy: 0.001)
+    }
+
+    func testSeekingBackInMusicIsFollowed() async {
+        var date = t0
+        let ticking = MusicController(bridge: bridge, isMusicRunning: { true }, now: { date })
+        setLive(.playing, track(), position: 10)
+        await ticking.refresh()
+
+        date = t0.addingTimeInterval(1)
+        setLive(.playing, track(), position: 10.5)
+        await ticking.refresh()
+        XCTAssertEqual(ticking.state.clock?.position(at: date) ?? 0, 10.5, accuracy: 0.001)
+    }
+
     func testNotRunningNeverTouchesBridge() async {
         running = false
         await controller.refresh()
