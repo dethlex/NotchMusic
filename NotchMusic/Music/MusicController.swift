@@ -12,9 +12,14 @@ final class MusicController {
     private let now: () -> Date
     private let pollInterval: Duration
     private let artworkRetryDelay: Duration
+    private let settleInterval: Duration
     private var isExpanded = false
     private var pollTask: Task<Void, Never>?
     private var artworkTrack: TrackInfo?
+    /// The status shown ahead of Music after play/pause. For a moment after the command Music still reports the
+    /// old state; such answers are ignored until it catches up or `confirmExpectedStatus` gives up.
+    private var expectedStatus: PlaybackStatus?
+    private static let settleAttempts = 8
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var playerInfoObserver: PlayerInfoObserver?
     private let log = Logger(subsystem: "local.notchmusic.app", category: "music")
@@ -26,13 +31,15 @@ final class MusicController {
         isMusicRunning: @escaping () -> Bool,
         now: @escaping () -> Date = Date.init,
         pollInterval: Duration = .seconds(1),
-        artworkRetryDelay: Duration = .milliseconds(1500)
+        artworkRetryDelay: Duration = .milliseconds(1500),
+        settleInterval: Duration = .milliseconds(120)
     ) {
         self.bridge = bridge
         self.isMusicRunning = isMusicRunning
         self.now = now
         self.pollInterval = pollInterval
         self.artworkRetryDelay = artworkRetryDelay
+        self.settleInterval = settleInterval
     }
 
     func start() {
@@ -113,6 +120,7 @@ final class MusicController {
         guard isMusicRunning() else { return reset() }
         showToggledPlayback()
         await command { try await $0.playPause() }
+        await confirmExpectedStatus()
     }
 
     func next() async { await command { try await $0.nextTrack() } }
@@ -159,6 +167,7 @@ final class MusicController {
         do {
             try await body(bridge)
         } catch {
+            expectedStatus = nil
             handle(error)
             // What the panel already shows may be wrong now: ask Music what is really going on.
             if case .failed = error as? MusicBridgeError { await refresh() }
@@ -171,6 +180,7 @@ final class MusicController {
     private func showToggledPlayback() {
         guard let clock = state.clock, state.status == .playing || state.status == .paused else { return }
         let willPlay = state.status != .playing
+        expectedStatus = willPlay ? .playing : .paused
         state.status = willPlay ? .playing : .paused
         state.clock = PlaybackClock(
             position: clock.position(at: now()), measuredAt: now(), duration: clock.duration, isPlaying: willPlay
@@ -178,7 +188,26 @@ final class MusicController {
         updatePolling()
     }
 
+    private func confirmExpectedStatus() async {
+        for _ in 0..<Self.settleAttempts where expectedStatus != nil {
+            try? await Task.sleep(for: settleInterval)
+            await refresh()
+        }
+        // The command changed nothing: show what Music reports.
+        if expectedStatus != nil {
+            expectedStatus = nil
+            await refresh()
+        }
+    }
+
     private func apply(_ snapshot: PlayerSnapshot, position: TimeInterval?) async {
+        if let expected = expectedStatus {
+            let isStale = snapshot.status != expected && (snapshot.status == .playing || snapshot.status == .paused)
+            if isStale { return }
+            // Only an answer fetched from Music settles it: an answer read before the change can still arrive
+            // after the notification that announced the change.
+            if position != nil || snapshot.status != expected { expectedStatus = nil }
+        }
         let previousTrack = state.track
         state.status = snapshot.status
         state.track = snapshot.track
@@ -239,6 +268,7 @@ final class MusicController {
     }
 
     private func reset() {
+        expectedStatus = nil
         state.status = .notRunning
         state.track = nil
         state.clock = nil

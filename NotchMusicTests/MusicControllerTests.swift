@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import NotchMusic
 
@@ -54,7 +55,7 @@ final class MusicControllerTests: XCTestCase {
         running = true
         controller = MusicController(
             bridge: bridge, isMusicRunning: { [unowned self] in self.running }, now: { [t0] in t0 },
-            pollInterval: .milliseconds(20), artworkRetryDelay: .milliseconds(20)
+            pollInterval: .milliseconds(20), artworkRetryDelay: .milliseconds(20), settleInterval: .milliseconds(10)
         )
     }
 
@@ -353,5 +354,82 @@ final class MusicControllerTests: XCTestCase {
         XCTAssertTrue(controller.isPolling)
         controller.stop()
         XCTAssertFalse(controller.isPolling)
+    }
+
+    // MARK: - Music lags behind its own commands
+
+    private var shownStatuses: [PlaybackStatus] = []
+    private var statusSink: AnyCancellable?
+
+    private func watchShownStatuses() {
+        shownStatuses = []
+        statusSink = controller.state.$status.dropFirst().sink { [unowned self] in self.shownStatuses.append($0) }
+    }
+
+    /// Music answers with the state from before the command until its third reply.
+    private func lagBehind(then status: PlaybackStatus) {
+        bridge.onFetchLive = { [unowned self] in
+            if self.bridge.count("fetchLive") >= 3 { self.setLive(status, self.track()) }
+        }
+    }
+
+    func testStaleAnswerRightAfterPauseIsNotShown() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        lagBehind(then: .paused)
+        watchShownStatuses()
+        await controller.togglePlayPause()
+        XCTAssertEqual(Set(shownStatuses), [.paused])
+        XCTAssertEqual(controller.state.clock?.isPlaying, false)
+        XCTAssertEqual(bridge.count("fetchLive"), 3)
+    }
+
+    func testStaleAnswerRightAfterResumeIsNotShown() async {
+        setLive(.paused, track())
+        await controller.refresh()
+        lagBehind(then: .playing)
+        watchShownStatuses()
+        await controller.togglePlayPause()
+        XCTAssertEqual(Set(shownStatuses), [.playing])
+        XCTAssertEqual(controller.state.clock?.isPlaying, true)
+    }
+
+    func testStaleAnswerOvertakenByNotificationIsNotShown() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        // Music announces the pause while an answer read before it is still on its way.
+        bridge.onFetchLive = { [unowned self] in
+            switch self.bridge.count("fetchLive") {
+            case 2:
+                await self.controller.handlePlayerInfo([
+                    "Player State": "Paused", "Name": "Song", "Artist": "Band", "Album": "LP", "Total Time": 223_000,
+                ])
+            case 3...:
+                self.setLive(.paused, self.track())
+            default:
+                break
+            }
+        }
+        watchShownStatuses()
+        await controller.togglePlayPause()
+        XCTAssertEqual(Set(shownStatuses), [.paused])
+        XCTAssertEqual(controller.state.clock?.isPlaying, false)
+    }
+
+    func testCommandWithoutEffectEndsWithWhatMusicReports() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        await controller.togglePlayPause()
+        XCTAssertEqual(controller.state.status, .playing)
+        XCTAssertEqual(controller.state.clock?.isPlaying, true)
+    }
+
+    func testMusicQuittingWhileWaitingIsShownAtOnce() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        bridge.onFetchLive = { [unowned self] in self.bridge.live = .failure(.notRunning) }
+        await controller.togglePlayPause()
+        XCTAssertEqual(controller.state.status, .notRunning)
+        XCTAssertEqual(bridge.count("fetchLive"), 2)
     }
 }
