@@ -75,6 +75,7 @@ Music answers late, so the controller shows the result of a click before Music c
 
 ## Xcode project notes
 
+- The app icon is drawn by code: edit `scripts/make-icon.swift` and run `swift scripts/make-icon.swift` to regenerate `NotchMusic/Assets.xcassets/AppIcon.appiconset`. Do not edit the PNGs by hand.
 - The project uses synchronized folder groups: a new file under `NotchMusic/` or `NotchMusicTests/` is picked up without editing `project.pbxproj`.
 - Info.plist is generated from `INFOPLIST_KEY_*` build settings (the automation prompt text is there, in both configurations).
 - Signing is manual with the owner's Apple Development team so that the permission to control Music survives rebuilds; sandbox and hardened runtime are off. Swift language mode 5, deployment target macOS 14.
