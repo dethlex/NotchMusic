@@ -7,6 +7,8 @@ final class MusicScriptsTests: XCTestCase {
         ("artwork", MusicScripts.artwork),
         ("playpause", MusicScripts.command("playpause")),
         ("seek", MusicScripts.command("set player position to 12.50")),
+        ("favorite", MusicScripts.command(MusicScripts.setFavorite(true))),
+        ("unfavorite", MusicScripts.command(MusicScripts.setFavorite(false))),
     ]
 
     func testEveryScriptRefusesToLaunchMusic() {

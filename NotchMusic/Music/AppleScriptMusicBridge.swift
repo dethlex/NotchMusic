@@ -27,6 +27,10 @@ final class AppleScriptMusicBridge: MusicBridge, @unchecked Sendable {
         try await command(String(format: "set player position to %.2f", seconds), cache: false)
     }
 
+    func setFavorite(_ favorite: Bool) async throws {
+        try await command(MusicScripts.setFavorite(favorite))
+    }
+
     private func command(_ command: String, cache: Bool = true) async throws {
         try await run(MusicScripts.command(command), cache: cache) { result in
             if result.stringValue == LiveReply.notRunningMarker { throw MusicBridgeError.notRunning }

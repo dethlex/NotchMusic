@@ -45,6 +45,21 @@ final class LiveReplyTests: XCTestCase {
         XCTAssertEqual(live.position, 0)
     }
 
+    func testFavoriteFlag() throws {
+        XCTAssertEqual(try LiveReply.parse(reply(["playing", "S", "", "", 10.0, 1.0, "true"])).isFavorite, true)
+        XCTAssertEqual(try LiveReply.parse(reply(["paused", "S", "", "", 10.0, 1.0, "false"])).isFavorite, false)
+    }
+
+    func testFavoriteIsUnknownWhenMusicDoesNotSay() throws {
+        XCTAssertNil(try LiveReply.parse(reply(["playing", "S", "", "", 10.0, 1.0, ""])).isFavorite)
+        XCTAssertNil(try LiveReply.parse(reply(["playing", "S", "", "", 10.0, 1.0])).isFavorite)
+        XCTAssertNil(try LiveReply.parse(reply(["stopped", "", "", "", 0.0, 0.0, ""])).isFavorite)
+    }
+
+    func testStreamHasNoFavoriteFlag() throws {
+        XCTAssertNil(try LiveReply.parse(reply(["playing", "Radio", "", "", 0.0, 15.0, "false"])).isFavorite)
+    }
+
     func testNotRunningMarker() {
         XCTAssertThrowsError(try LiveReply.parse(reply([LiveReply.notRunningMarker]))) { error in
             XCTAssertEqual(error as? MusicBridgeError, .notRunning)

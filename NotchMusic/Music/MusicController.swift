@@ -13,6 +13,7 @@ final class MusicController {
     private let pollInterval: Duration
     private let artworkRetryDelay: Duration
     private let settleInterval: Duration
+    private let favoriteSettleInterval: Duration
     private var isExpanded = false
     private var pollTask: Task<Void, Never>?
     private var artworkTrack: TrackInfo?
@@ -20,6 +21,11 @@ final class MusicController {
     /// old state; such answers are ignored until it catches up or `confirmExpectedStatus` gives up.
     private var expectedStatus: PlaybackStatus?
     private static let settleAttempts = 8
+    /// The favorite flag shown ahead of Music. For a streamed track Music takes seconds to report a new favorite;
+    /// answers that still carry the old flag are ignored until it catches up or `toggleFavorite` gives up.
+    private var expectedFavorite: (value: Bool, track: TrackInfo, token: Int)?
+    private var favoriteToken = 0
+    private static let favoriteSettleAttempts = 12
     /// Music's answer is a moment old when it arrives; a step back smaller than this is that delay, not a seek.
     private static let readingLag: TimeInterval = 0.3
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -34,7 +40,8 @@ final class MusicController {
         now: @escaping () -> Date = Date.init,
         pollInterval: Duration = .seconds(1),
         artworkRetryDelay: Duration = .milliseconds(1500),
-        settleInterval: Duration = .milliseconds(120)
+        settleInterval: Duration = .milliseconds(120),
+        favoriteSettleInterval: Duration = .milliseconds(500)
     ) {
         self.bridge = bridge
         self.isMusicRunning = isMusicRunning
@@ -42,6 +49,7 @@ final class MusicController {
         self.pollInterval = pollInterval
         self.artworkRetryDelay = artworkRetryDelay
         self.settleInterval = settleInterval
+        self.favoriteSettleInterval = favoriteSettleInterval
     }
 
     func start() {
@@ -93,7 +101,7 @@ final class MusicController {
             let live = try await bridge.fetchLive()
             guard isMusicRunning() else { return reset() }
             log.debug("live: \(String(describing: live.snapshot.status), privacy: .public) position \(live.position, privacy: .public)")
-            await apply(live.snapshot, position: live.position)
+            await apply(live.snapshot, position: live.position, isFavorite: live.isFavorite)
         } catch {
             handle(error)
         }
@@ -123,6 +131,27 @@ final class MusicController {
         showToggledPlayback()
         await command { try await $0.playPause() }
         await confirmExpectedStatus()
+    }
+
+    func toggleFavorite() async {
+        guard isMusicRunning() else { return reset() }
+        guard let track = state.track, let isFavorite = state.isFavorite else { return }
+        favoriteToken += 1
+        let token = favoriteToken
+        expectedFavorite = (!isFavorite, track, token)
+        state.isFavorite = !isFavorite
+        await command { try await $0.setFavorite(!isFavorite) }
+
+        // A later click owns the expectation from then on.
+        for _ in 0..<Self.favoriteSettleAttempts where expectedFavorite?.token == token {
+            try? await Task.sleep(for: favoriteSettleInterval)
+            await refresh()
+        }
+        // Music never showed the change: show what it reports.
+        if expectedFavorite?.token == token {
+            expectedFavorite = nil
+            await refresh()
+        }
     }
 
     func next() async { await command { try await $0.nextTrack() } }
@@ -170,6 +199,7 @@ final class MusicController {
             try await body(bridge)
         } catch {
             expectedStatus = nil
+            expectedFavorite = nil
             handle(error)
             // What the panel already shows may be wrong now: ask Music what is really going on.
             if case .failed = error as? MusicBridgeError { await refresh() }
@@ -202,7 +232,7 @@ final class MusicController {
         }
     }
 
-    private func apply(_ snapshot: PlayerSnapshot, position: TimeInterval?) async {
+    private func apply(_ snapshot: PlayerSnapshot, position: TimeInterval?, isFavorite: Bool? = nil) async {
         if let expected = expectedStatus {
             let isStale = snapshot.status != expected && (snapshot.status == .playing || snapshot.status == .paused)
             if isStale { return }
@@ -228,10 +258,17 @@ final class MusicController {
                 duration: track.duration,
                 isPlaying: snapshot.status == .playing
             )
+            if position != nil {
+                showFavorite(isFavorite, for: track)
+            } else if !sameTrack {
+                // The notification says nothing about favorites.
+                forgetFavorite()
+            }
         } else {
             state.clock = nil
             state.artwork = nil
             artworkTrack = nil
+            forgetFavorite()
         }
         updatePolling()
 
@@ -240,6 +277,20 @@ final class MusicController {
             state.artwork = nil
             await loadArtwork(for: track, attempt: 1)
         }
+    }
+
+    private func showFavorite(_ reported: Bool?, for track: TrackInfo) {
+        if let expected = expectedFavorite {
+            let isStale = track.isSameTrack(as: expected.track) && reported == !expected.value
+            if isStale { return }
+            expectedFavorite = nil
+        }
+        if state.isFavorite != reported { state.isFavorite = reported }
+    }
+
+    private func forgetFavorite() {
+        expectedFavorite = nil
+        if state.isFavorite != nil { state.isFavorite = nil }
     }
 
     private static let artworkAttempts = 3
@@ -281,6 +332,7 @@ final class MusicController {
         state.clock = nil
         state.artwork = nil
         artworkTrack = nil
+        forgetFavorite()
         updatePolling()
     }
 

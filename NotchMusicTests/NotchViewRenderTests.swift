@@ -9,6 +9,7 @@ private struct SilentBridge: MusicBridge {
     func nextTrack() async throws {}
     func backTrack() async throws {}
     func setPosition(_ seconds: TimeInterval) async throws {}
+    func setFavorite(_ favorite: Bool) async throws {}
 }
 
 private struct FixedLyrics: LyricsProvider {
@@ -63,6 +64,7 @@ final class NotchViewRenderTests: XCTestCase {
             artist: "Исполнитель", album: "Альбом", duration: 223
         )
         state.clock = PlaybackClock(position: 72, measuredAt: Date(), duration: 223, isPlaying: false)
+        state.isFavorite = false
         state.artwork = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
             NSColor.systemOrange.setFill()
             rect.fill()
@@ -74,6 +76,10 @@ final class NotchViewRenderTests: XCTestCase {
         try await render("collapsed-idle", expanded: false) { _ in }
         try await render("collapsed-playing", expanded: false, configure: playing)
         try await render("expanded-playing", expanded: true, configure: playing)
+        try await render("expanded-favorite", expanded: true) { state in
+            self.playing(state)
+            state.isFavorite = true
+        }
         let lyrics = SyncedLyrics(lrc: """
         [01:05.00] Предыдущая строка текста
         [01:10.00] Текущая строка, которую сейчас поют, и она длиннее панели
