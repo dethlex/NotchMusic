@@ -52,10 +52,19 @@ new version.
 
 ## What goes over the network
 
-Lyrics come from [LRCLIB](https://lrclib.net), an open service. When the track
-changes, the app sends the title, artist, album and duration — nothing else.
-With Show Lyrics unchecked, no requests are sent at all. The app makes no other
-network requests.
+Two things, and nothing else:
+
+- **Lyrics** come from [LRCLIB](https://lrclib.net), an open service. When the
+  track changes, the app sends the title, artist, album and duration. With Show
+  Lyrics unchecked, this request is not sent.
+- **Artwork** normally comes from Music itself. For some streamed tracks Music
+  hands out no picture, or the picture of an album played earlier; only then
+  the app asks Apple's public catalogue search (`itunes.apple.com`) with the
+  artist and album, once per album, and downloads the picture from Apple's
+  image servers (`mzstatic.com`).
+
+No account, key or identifier is involved in either, and nothing is kept on
+disk.
 
 Not every song has lyrics: when there are no time-synced lyrics, the panel
 looks the same as without them.

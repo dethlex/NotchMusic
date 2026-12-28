@@ -109,6 +109,7 @@ final class NotchWindowController {
             self.geometry = nil
             log.info("no screen with a notch, panel hidden")
             model.lyrics.setSuspended(true)
+            model.controller.setCatalogSuspended(true)
             setExpanded(false)
             panel?.orderOut(nil)
             return
@@ -116,6 +117,7 @@ final class NotchWindowController {
         geometry.showsLyrics = model.lyrics.showsLyrics
         self.geometry = geometry
         model.lyrics.setSuspended(false)
+        model.controller.setCatalogSuspended(false)
         model.notchSize = geometry.notchRect.size
         model.expandedSize = geometry.expandedRect.size
 

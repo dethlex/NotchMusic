@@ -45,17 +45,37 @@ private final class FakeMusicBridge: MusicBridge {
 }
 
 @MainActor
+private final class FakeArtworkCatalog: ArtworkProvider {
+    var artwork: Data?
+    var failure: Error?
+    var onRequest: (() async -> Void)?
+    private(set) var requests: [TrackInfo] = []
+
+    func artwork(for track: TrackInfo) async throws -> Data? {
+        requests.append(track)
+        let hook = onRequest
+        onRequest = nil
+        await hook?()
+        if let failure { throw failure }
+        return artwork
+    }
+}
+
+@MainActor
 final class MusicControllerTests: XCTestCase {
     private var bridge: FakeMusicBridge!
+    private var catalog: FakeArtworkCatalog!
     private var running = true
     private var controller: MusicController!
     private let t0 = Date(timeIntervalSinceReferenceDate: 2_000_000)
 
     override func setUp() async throws {
         bridge = FakeMusicBridge()
+        catalog = FakeArtworkCatalog()
         running = true
         controller = MusicController(
-            bridge: bridge, isMusicRunning: { [unowned self] in self.running }, now: { [t0] in t0 },
+            bridge: bridge, artworkProvider: catalog,
+            isMusicRunning: { [unowned self] in self.running }, now: { [t0] in t0 },
             pollInterval: .milliseconds(20), artworkRetryDelay: .milliseconds(20), settleInterval: .milliseconds(10),
             favoriteSettleInterval: .milliseconds(5)
         )
@@ -417,6 +437,168 @@ final class MusicControllerTests: XCTestCase {
         await controller.handlePlayerInfo(pausedInfo)
         XCTAssertEqual(controller.state.track?.title, "Newer")
         XCTAssertEqual(controller.state.artwork?.size.width, 40)
+    }
+
+    // MARK: - Artwork left over from another album
+
+    private func track(album: String) -> TrackInfo {
+        TrackInfo(title: "Song of \(album)", artist: "Band", album: album, duration: 200)
+    }
+
+    func testArtworkLeftOverFromAnotherAlbumIsNotShown() async throws {
+        bridge.artwork = TestImages.png(side: 40)
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+
+        // For a streamed track Music can keep answering with the picture of the album played before.
+        setLive(.playing, track(album: "EP"))
+        await controller.refresh()
+        XCTAssertNil(controller.state.artwork)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(controller.state.artwork)
+    }
+
+    func testArtworkArrivingAfterALeftOverOneIsShown() async throws {
+        bridge.artworkQueue = [TestImages.png(side: 40), TestImages.png(side: 40), TestImages.png(side: 10)]
+        setLive(.playing, track())
+        await controller.refresh()
+        setLive(.playing, track(album: "EP"))
+        await controller.refresh()
+        XCTAssertNil(controller.state.artwork)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 10)
+    }
+
+    func testLeftOverArtworkIsRecognisedAfterATrackWithoutArtwork() async throws {
+        bridge.artworkQueue = [TestImages.png(side: 40), nil, nil, nil]
+        setLive(.playing, track())
+        await controller.refresh()
+        setLive(.playing, track(album: "EP"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(controller.state.artwork)
+
+        bridge.artwork = TestImages.png(side: 40)
+        setLive(.playing, track(album: "Third"))
+        await controller.refresh()
+        XCTAssertNil(controller.state.artwork)
+    }
+
+    func testTracksOfOneAlbumShareTheirArtwork() async {
+        bridge.artwork = TestImages.png(side: 40)
+        setLive(.playing, track("One"))
+        await controller.refresh()
+        setLive(.playing, track("Two"))
+        await controller.refresh()
+        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+    }
+
+    // MARK: - Artwork from the catalogue
+
+    func testCatalogueIsAskedOnceMusicHasNoArtwork() async throws {
+        bridge.artwork = nil
+        catalog.artwork = TestImages.png(side: 30)
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertTrue(catalog.requests.isEmpty)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+        XCTAssertEqual(bridge.count("fetchArtwork"), 3)
+        XCTAssertEqual(catalog.requests, [track()])
+    }
+
+    func testCatalogueIsNotAskedWhenMusicHasArtwork() async throws {
+        catalog.artwork = TestImages.png(side: 30)
+        setLive(.playing, track())
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 8)
+        XCTAssertTrue(catalog.requests.isEmpty)
+    }
+
+    func testCatalogueReplacesArtworkLeftOverFromAnotherAlbum() async throws {
+        bridge.artwork = TestImages.png(side: 40)
+        catalog.artwork = TestImages.png(side: 30)
+        setLive(.playing, track())
+        await controller.refresh()
+        setLive(.playing, track(album: "EP"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+        XCTAssertEqual(catalog.requests, [track(album: "EP")])
+    }
+
+    func testCatalogueAnswerIsReusedWithinAnAlbum() async throws {
+        bridge.artwork = nil
+        catalog.artwork = TestImages.png(side: 30)
+        setLive(.playing, track("One"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+
+        setLive(.playing, track("Two"))
+        await controller.refresh()
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(catalog.requests.count, 1)
+    }
+
+    func testMissingCatalogueArtworkIsNotAskedForAgain() async throws {
+        bridge.artwork = nil
+        setLive(.playing, track("One"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        setLive(.playing, track("Two"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(controller.state.artwork)
+        XCTAssertEqual(catalog.requests.count, 1)
+    }
+
+    func testFailedCatalogueRequestIsRepeatedForTheNextTrack() async throws {
+        bridge.artwork = nil
+        catalog.failure = MusicBridgeError.failed("offline")
+        setLive(.playing, track("One"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(controller.state.artwork)
+
+        catalog.failure = nil
+        catalog.artwork = TestImages.png(side: 30)
+        setLive(.playing, track("Two"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+        XCTAssertEqual(catalog.requests.count, 2)
+    }
+
+    func testCatalogueAnswerForAnEarlierTrackIsNotShown() async throws {
+        bridge.artwork = nil
+        catalog.artwork = TestImages.png(side: 30)
+        catalog.onRequest = { [unowned self] in
+            self.catalog.artwork = nil
+            self.setLive(.playing, self.track(album: "EP"))
+            await self.controller.refresh()
+        }
+        setLive(.playing, track())
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(controller.state.track?.album, "EP")
+        XCTAssertNil(controller.state.artwork)
+    }
+
+    func testCatalogueIsNotAskedWhileSuspended() async throws {
+        bridge.artwork = nil
+        catalog.artwork = TestImages.png(side: 30)
+        controller.setCatalogSuspended(true)
+        setLive(.playing, track())
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(catalog.requests.isEmpty)
+        XCTAssertNil(controller.state.artwork)
+
+        await controller.setCatalogSuspended(false)?.value
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
     }
 
     func testPollingTicksOnlyWhileExpanded() async throws {

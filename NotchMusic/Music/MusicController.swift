@@ -17,6 +17,14 @@ final class MusicController {
     private var isExpanded = false
     private var pollTask: Task<Void, Never>?
     private var artworkTrack: TrackInfo?
+    /// The last picture Music gave and the track it was for. For a streamed track Music can go on answering
+    /// with the picture of an album played earlier; the same bytes under another album name are that left-over.
+    private var lastArtwork: (data: Data, track: TrackInfo)?
+    private let artworkProvider: ArtworkProvider?
+    /// What the catalogue said about an album, a missing picture included, so it is asked once per album.
+    private var catalogAnswers: [AlbumKey: NSImage?] = [:]
+    private var isCatalogSuspended = false
+    private var catalogWaiting: TrackInfo?
     /// The status shown ahead of Music after play/pause. For a moment after the command Music still reports the
     /// old state; such answers are ignored until it catches up or `confirmExpectedStatus` gives up.
     private var expectedStatus: PlaybackStatus?
@@ -36,6 +44,7 @@ final class MusicController {
 
     init(
         bridge: MusicBridge,
+        artworkProvider: ArtworkProvider? = nil,
         isMusicRunning: @escaping () -> Bool,
         now: @escaping () -> Date = Date.init,
         pollInterval: Duration = .seconds(1),
@@ -44,6 +53,7 @@ final class MusicController {
         favoriteSettleInterval: Duration = .milliseconds(500)
     ) {
         self.bridge = bridge
+        self.artworkProvider = artworkProvider
         self.isMusicRunning = isMusicRunning
         self.now = now
         self.pollInterval = pollInterval
@@ -124,6 +134,16 @@ final class MusicController {
         observers.removeAll()
         isExpanded = false
         updatePolling()
+    }
+
+    /// While suspended nothing is asked of the catalogue: there is no panel to show the picture in.
+    @discardableResult
+    func setCatalogSuspended(_ suspended: Bool) -> Task<Void, Never>? {
+        isCatalogSuspended = suspended
+        guard !suspended, let track = catalogWaiting else { return nil }
+        catalogWaiting = nil
+        guard track.isSameTrack(as: artworkTrack), state.artwork == nil else { return nil }
+        return Task { await loadCatalogArtwork(for: track) }
     }
 
     func togglePlayPause() async {
@@ -296,19 +316,72 @@ final class MusicController {
     private static let artworkAttempts = 3
 
     private func loadArtwork(for track: TrackInfo, attempt: Int) async {
-        let data = try? await bridge.fetchArtwork()
+        var data = try? await bridge.fetchArtwork()
         // Another track may have started while Music was answering.
         guard track.isSameTrack(as: artworkTrack) else { return }
+        if let fetched = data {
+            if let last = lastArtwork, fetched == last.data, track.album != last.track.album {
+                log.info("artwork: left over from another album")
+                data = nil
+            } else {
+                lastArtwork = (fetched, track)
+            }
+        }
         state.artwork = data.flatMap { ArtworkThumbnail.make(from: $0, maxPixel: 256) }
         log.info("artwork: \(data?.count ?? 0, privacy: .public) bytes, attempt \(attempt, privacy: .public)")
 
+        guard state.artwork == nil else { return }
+        if let known = catalogAnswers[AlbumKey(track)], let image = known {
+            state.artwork = image
+            return
+        }
         // Right after a track change Music may not have the streamed artwork yet.
-        guard state.artwork == nil, attempt < Self.artworkAttempts else { return }
+        guard attempt < Self.artworkAttempts else {
+            await loadCatalogArtwork(for: track)
+            return
+        }
         let delay = artworkRetryDelay
         Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, track.isSameTrack(as: self.artworkTrack), self.isMusicRunning() else { return }
             await self.loadArtwork(for: track, attempt: attempt + 1)
+        }
+    }
+
+    private struct AlbumKey: Hashable {
+        let artist: String
+        let album: String
+
+        init(_ track: TrackInfo) {
+            artist = track.artist
+            album = track.album
+        }
+    }
+
+    private static let catalogAnswerLimit = 32
+
+    /// The last resort: Music gave no picture of its own for the track.
+    private func loadCatalogArtwork(for track: TrackInfo) async {
+        let key = AlbumKey(track)
+        guard let artworkProvider, catalogAnswers[key] == nil else { return }
+        guard !isCatalogSuspended else {
+            catalogWaiting = track
+            return
+        }
+        do {
+            let data = try await artworkProvider.artwork(for: track)
+            let image = data.flatMap { ArtworkThumbnail.make(from: $0, maxPixel: 256) }
+            if catalogAnswers.count >= Self.catalogAnswerLimit { catalogAnswers.removeAll() }
+            catalogAnswers.updateValue(image, forKey: key)
+            log.info("catalogue artwork: \(data?.count ?? 0, privacy: .public) bytes")
+            guard track.isSameTrack(as: artworkTrack), state.artwork == nil else { return }
+            state.artwork = image
+        } catch {
+            // Only the code: the full description carries the request address, artist and album included.
+            let failure = error as NSError
+            log.info(
+                "catalogue artwork failed: \(failure.domain, privacy: .public) \(failure.code, privacy: .public)"
+            )
         }
     }
 

@@ -102,18 +102,9 @@ struct LRCLIBClient: LyricsProvider {
         var lyrics: SyncedLyrics? { syncedLyrics.flatMap(SyncedLyrics.init(lrc:)) }
     }
 
-    /// Names are spelled differently across catalogues ("Song (Remastered)", "Artist & Friends"), so one name only
-    /// has to contain the other.
+    /// A record that does not say the name is not rejected for it.
     private static func sameName(_ found: String?, _ wanted: String) -> Bool {
-        guard let found else { return true }
-        let (theirs, ours) = (letters(found), letters(wanted))
-        guard !theirs.isEmpty, !ours.isEmpty else { return true }
-        return theirs.contains(ours) || ours.contains(theirs)
-    }
-
-    private static func letters(_ name: String) -> String {
-        let folded = name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-        return String(folded.unicodeScalars.filter(CharacterSet.alphanumerics.contains))
+        found.map { LooseName.matches($0, wanted) } ?? true
     }
 
     private static func identity(of track: TrackInfo) -> [URLQueryItem]? {
