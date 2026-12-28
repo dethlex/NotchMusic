@@ -20,6 +20,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 @MainActor
 final class NotchWindowController {
     private static let collapseDelay: TimeInterval = 0.25
+    private static let shrinkDelay: TimeInterval = 0.4
 
     private let model: NotchViewModel
     private var panel: NotchPanel?
@@ -28,18 +29,24 @@ final class NotchWindowController {
     private var screenObserver: NSObjectProtocol?
     private var collapseWork: DispatchWorkItem?
     private var sawPointerEvent = false
-    private let settingsMenu = SettingsMenu()
+    private var lyricsSink: AnyCancellable?
+    private let settingsMenu: SettingsMenu
     /// While set, pointer movement neither opens nor closes the panel (a menu is open).
     private var isPinned = false
     private let log = Logger(subsystem: "local.notchmusic.app", category: "notch")
 
     init(model: NotchViewModel) {
         self.model = model
+        settingsMenu = SettingsMenu(lyrics: model.lyrics)
     }
 
     func start() {
         model.showSettings = { [weak self] in self?.showSettingsMenu() }
         rebuild()
+        // The value is published before it is stored; resizing in between would draw the panel from the old one.
+        lyricsSink = model.lyrics.$showsLyrics.receive(on: DispatchQueue.main).sink { [weak self] shows in
+            self?.lyricsVisibilityChanged(shows)
+        }
         #if DEBUG
         installDebugHooks()
         #endif
@@ -71,18 +78,44 @@ final class NotchWindowController {
         screenObserver = nil
         collapseWork?.cancel()
         collapseWork = nil
+        lyricsSink = nil
+    }
+
+    private func lyricsVisibilityChanged(_ shows: Bool) {
+        guard var geometry, geometry.showsLyrics != shows else { return }
+        geometry.showsLyrics = shows
+        self.geometry = geometry
+        model.expandedSize = geometry.expandedRect.size
+        if shows {
+            fitPanel()
+        } else {
+            // Let the panel finish shrinking before the window cuts it off.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.shrinkDelay) { [weak self] in
+                MainActor.assumeIsolated { self?.fitPanel() }
+            }
+            // The pointer may now be outside the shorter panel without having moved.
+            pointerMoved()
+        }
+    }
+
+    private func fitPanel() {
+        guard let geometry else { return }
+        panel?.setFrame(geometry.expandedRect, display: true)
     }
 
     private func rebuild() {
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),
-              let geometry = NotchGeometry(metrics: Self.metrics(of: screen)) else {
+              var geometry = NotchGeometry(metrics: Self.metrics(of: screen)) else {
             self.geometry = nil
             log.info("no screen with a notch, panel hidden")
+            model.lyrics.setSuspended(true)
             setExpanded(false)
             panel?.orderOut(nil)
             return
         }
+        geometry.showsLyrics = model.lyrics.showsLyrics
         self.geometry = geometry
+        model.lyrics.setSuspended(false)
         model.notchSize = geometry.notchRect.size
         model.expandedSize = geometry.expandedRect.size
 
@@ -120,7 +153,7 @@ final class NotchWindowController {
         panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
 
-        let hosting = FirstMouseHostingView(rootView: NotchView(model: model, player: model.player))
+        let hosting = FirstMouseHostingView(rootView: NotchView(model: model, player: model.player, lyrics: model.lyrics))
         hosting.sizingOptions = []
         panel.contentView = hosting
         return panel

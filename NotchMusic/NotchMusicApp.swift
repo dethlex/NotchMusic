@@ -24,7 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = MusicController(bridge: AppleScriptMusicBridge(), isMusicRunning: {
             !NSRunningApplication.runningApplications(withBundleIdentifier: MusicController.musicBundleID).isEmpty
         })
-        let windowController = NotchWindowController(model: NotchViewModel(controller: controller))
+        let lyrics = LyricsStore(provider: LRCLIBClient())
+        lyrics.follow(controller.state)
+        let windowController = NotchWindowController(model: NotchViewModel(controller: controller, lyrics: lyrics))
         windowController.start()
         controller.start()
 
