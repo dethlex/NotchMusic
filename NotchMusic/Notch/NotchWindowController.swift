@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import notify
 import os
 import SwiftUI
@@ -163,8 +164,11 @@ final class NotchWindowController {
     }
 
     #if DEBUG
-    /// Developer hooks, driven from a terminal with `notifyutil -p <name>`: hold the panel open and dump its real
-    /// contents to a PNG, so the live layout can be checked without screen recording or moving the pointer.
+    private var debugStatusSink: AnyCancellable?
+
+    /// Developer hooks, driven from a terminal with `notifyutil -p <name>`: hold the panel open, press play/pause
+    /// and dump the panel's real contents to a PNG, so the live app can be checked without screen recording or
+    /// moving the pointer.
     private func installDebugHooks() {
         var token: Int32 = 0
         notify_register_dispatch("local.notchmusic.debug.pin", &token, .main) { [weak self] _ in
@@ -174,6 +178,15 @@ final class NotchWindowController {
                 self.setExpanded(!self.model.isExpanded)
                 self.isPinned = self.model.isExpanded
             }
+        }
+        notify_register_dispatch("local.notchmusic.debug.toggle", &token, .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.model.controller.togglePlayPause() }
+            }
+        }
+        debugStatusSink = model.player.$status.sink { [log] status in
+            log.info("status shown: \(String(describing: status), privacy: .public)")
         }
         notify_register_dispatch("local.notchmusic.debug.snapshot", &token, .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.writeDebugSnapshot() }
