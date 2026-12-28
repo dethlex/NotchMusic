@@ -1,0 +1,119 @@
+import Foundation
+
+protocol ArtworkProvider: Sendable {
+    /// nil when there is no picture for the track's album.
+    func artwork(for track: TrackInfo) async throws -> Data?
+}
+
+/// Album artwork from Apple's public catalogue search, which needs no key or account.
+struct ITunesArtworkClient: ArtworkProvider {
+    typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    enum Failure: Error {
+        case status(Int)
+    }
+
+    /// The panel never shows the picture larger than this.
+    static let pictureSide = 300
+
+    // Ephemeral: nothing about what was listened to is left in cookies or an on-disk cache.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        return URLSession(configuration: configuration)
+    }()
+
+    private let transport: Transport
+
+    init(transport: @escaping Transport) {
+        self.transport = transport
+    }
+
+    init() {
+        self.init { try await Self.session.data(for: $0) }
+    }
+
+    func artwork(for track: TrackInfo) async throws -> Data? {
+        guard let search = Self.searchRequest(for: track) else { return nil }
+        let found = try JSONDecoder().decode(Reply.self, from: try await send(search)).results
+        let wanted = LooseName.letters(track.album)
+        let best = found
+            .compactMap { record -> (extra: Int, picture: URL)? in
+                guard let artist = record.artistName, LooseName.matches(artist, track.artist),
+                      let album = record.collectionName, LooseName.matches(album, track.album),
+                      let picture = record.artworkUrl100.flatMap(Self.pictureURL) else { return nil }
+                return (abs(LooseName.letters(album).count - wanted.count), picture)
+            }
+            .min { $0.extra < $1.extra }
+        guard let best else { return nil }
+        let data = try await send(Self.request(best.picture))
+        return data.isEmpty ? nil : data
+    }
+
+    static func searchRequest(for track: TrackInfo) -> URLRequest? {
+        let artist = track.artist.trimmingCharacters(in: .whitespaces)
+        let album = track.album.trimmingCharacters(in: .whitespaces)
+        guard !artist.isEmpty, !album.isEmpty else { return nil }
+
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "itunes.apple.com"
+        components.path = "/search"
+        components.queryItems = [
+            URLQueryItem(name: "term", value: "\(artist) \(album)"),
+            URLQueryItem(name: "media", value: "music"),
+            URLQueryItem(name: "entity", value: "album"),
+            URLQueryItem(name: "limit", value: "10"),
+        ]
+        // URLComponents leaves "+" as it is, and servers read it as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url.map(request)
+    }
+
+    // MARK: - Private
+
+    private struct Reply: Decodable {
+        var results: [Record]
+    }
+
+    private struct Record: Decodable {
+        var artistName: String?
+        var collectionName: String?
+        var artworkUrl100: String?
+
+        enum CodingKeys: CodingKey {
+            case artistName, collectionName, artworkUrl100
+        }
+
+        // Field by field: one record with an unexpected value must not spoil the whole answer.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            artistName = try? container.decode(String.self, forKey: .artistName)
+            collectionName = try? container.decode(String.self, forKey: .collectionName)
+            artworkUrl100 = try? container.decode(String.self, forKey: .artworkUrl100)
+        }
+    }
+
+    /// The catalogue names a 100 px thumbnail; the last path component is the size to ask for.
+    /// The address comes from a reply, so it is followed only to Apple's image servers.
+    private static func pictureURL(_ thumbnail: String) -> URL? {
+        guard let url = URL(string: thumbnail), url.scheme == "https",
+              let host = url.host, host.hasSuffix(".mzstatic.com") else { return nil }
+        let format = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+        return url.deletingLastPathComponent().appendingPathComponent("\(pictureSide)x\(pictureSide)bb.\(format)")
+    }
+
+    private static func request(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("NotchMusic/1.0", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await transport(request)
+        guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
+            throw Failure.status((response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        return data
+    }
+}
