@@ -1,0 +1,290 @@
+import AppKit
+import os
+
+@MainActor
+final class MusicController {
+    nonisolated static let musicBundleID = "com.apple.Music"
+
+    let state = PlayerState()
+
+    private let bridge: MusicBridge
+    private let isMusicRunning: () -> Bool
+    private let now: () -> Date
+    private let pollInterval: Duration
+    private let artworkRetryDelay: Duration
+    private var isExpanded = false
+    private var pollTask: Task<Void, Never>?
+    private var artworkTrack: TrackInfo?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var playerInfoObserver: PlayerInfoObserver?
+    private let log = Logger(subsystem: "local.notchmusic.app", category: "music")
+
+    var isPolling: Bool { pollTask != nil }
+
+    init(
+        bridge: MusicBridge,
+        isMusicRunning: @escaping () -> Bool,
+        now: @escaping () -> Date = Date.init,
+        pollInterval: Duration = .seconds(1),
+        artworkRetryDelay: Duration = .milliseconds(1500)
+    ) {
+        self.bridge = bridge
+        self.isMusicRunning = isMusicRunning
+        self.now = now
+        self.pollInterval = pollInterval
+        self.artworkRetryDelay = artworkRetryDelay
+    }
+
+    func start() {
+        let playerInfo = PlayerInfoObserver { [weak self] snapshot in
+            Task { @MainActor in
+                self?.log.info("playerInfo notification: \(String(describing: snapshot.status), privacy: .public)")
+                await self?.handle(snapshot)
+            }
+        }
+        playerInfo.start()
+        playerInfoObserver = playerInfo
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        let launched = workspace.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard Self.isMusic(note) else { return }
+            Task { @MainActor in await self?.musicDidLaunch() }
+        }
+        let terminated = workspace.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard Self.isMusic(note) else { return }
+            Task { @MainActor in self?.musicDidTerminate() }
+        }
+        observers.append((workspace, launched))
+        observers.append((workspace, terminated))
+
+        Task { await musicDidLaunch() }
+    }
+
+    func handlePlayerInfo(_ userInfo: [AnyHashable: Any]?) async {
+        await handle(PlayerInfoParser.parse(userInfo))
+    }
+
+    func musicDidLaunch() async {
+        guard isMusicRunning() else { return reset() }
+        if state.status == .notRunning { state.status = .stopped }
+        await refresh()
+    }
+
+    func musicDidTerminate() {
+        reset()
+    }
+
+    func refresh() async {
+        guard isMusicRunning() else { return reset() }
+        do {
+            let live = try await bridge.fetchLive()
+            guard isMusicRunning() else { return reset() }
+            log.debug("live: \(String(describing: live.snapshot.status), privacy: .public) position \(live.position, privacy: .public)")
+            await apply(live.snapshot, position: live.position)
+        } catch {
+            handle(error)
+        }
+    }
+
+    /// The flag changes at once, so a quick open-and-close can never leave polling on.
+    /// Returns the refresh started by expanding, if any.
+    @discardableResult
+    func setExpanded(_ expanded: Bool) -> Task<Void, Never>? {
+        isExpanded = expanded
+        updatePolling()
+        guard expanded else { return nil }
+        return Task { await refresh() }
+    }
+
+    func stop() {
+        playerInfoObserver?.stop()
+        playerInfoObserver = nil
+        for (center, token) in observers { center.removeObserver(token) }
+        observers.removeAll()
+        isExpanded = false
+        updatePolling()
+    }
+
+    func togglePlayPause() async {
+        guard isMusicRunning() else { return reset() }
+        showToggledPlayback()
+        await command { try await $0.playPause() }
+    }
+
+    func next() async { await command { try await $0.nextTrack() } }
+    func previous() async { await command { try await $0.backTrack() } }
+
+    func seek(toFraction fraction: Double) async {
+        guard let duration = state.track?.duration, duration > 0 else { return }
+        let target = min(max(fraction, 0), 1) * duration
+        if isMusicRunning(), let clock = state.clock {
+            state.clock = PlaybackClock(position: target, measuredAt: now(), duration: clock.duration, isPlaying: clock.isPlaying)
+        }
+        await command { try await $0.setPosition(target) }
+    }
+
+    func openMusic() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.musicBundleID) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func openAutomationSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Private
+
+    nonisolated private static func isMusic(_ note: Notification) -> Bool {
+        let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        return app?.bundleIdentifier == musicBundleID
+    }
+
+    private func handle(_ snapshot: PlayerSnapshot) async {
+        guard isMusicRunning() else { return reset() }
+        // The notification carries no position and says nothing about access, so ask Music when it matters.
+        if isExpanded || state.status == .noAccess {
+            await refresh()
+        } else {
+            await apply(snapshot, position: nil)
+        }
+    }
+
+    private func command(_ body: (MusicBridge) async throws -> Void) async {
+        guard isMusicRunning() else { return reset() }
+        do {
+            try await body(bridge)
+        } catch {
+            handle(error)
+            // What the panel already shows may be wrong now: ask Music what is really going on.
+            if case .failed = error as? MusicBridgeError { await refresh() }
+            return
+        }
+        await refresh()
+    }
+
+    /// Shows the result of play/pause right away; the refresh after the command confirms or corrects it.
+    private func showToggledPlayback() {
+        guard let clock = state.clock, state.status == .playing || state.status == .paused else { return }
+        let willPlay = state.status != .playing
+        state.status = willPlay ? .playing : .paused
+        state.clock = PlaybackClock(
+            position: clock.position(at: now()), measuredAt: now(), duration: clock.duration, isPlaying: willPlay
+        )
+        updatePolling()
+    }
+
+    private func apply(_ snapshot: PlayerSnapshot, position: TimeInterval?) async {
+        let previousTrack = state.track
+        state.status = snapshot.status
+        state.track = snapshot.track
+
+        if let track = snapshot.track {
+            let sameTrack = track.isSameTrack(as: previousTrack)
+            let carried = sameTrack ? state.clock?.position(at: now()) : nil
+            state.clock = PlaybackClock(
+                position: position ?? carried ?? 0,
+                measuredAt: now(),
+                duration: track.duration,
+                isPlaying: snapshot.status == .playing
+            )
+        } else {
+            state.clock = nil
+            state.artwork = nil
+            artworkTrack = nil
+        }
+        updatePolling()
+
+        if let track = snapshot.track, !track.isSameTrack(as: artworkTrack) {
+            artworkTrack = track
+            state.artwork = nil
+            await loadArtwork(for: track, attempt: 1)
+        }
+    }
+
+    private static let artworkAttempts = 3
+
+    private func loadArtwork(for track: TrackInfo, attempt: Int) async {
+        let data = try? await bridge.fetchArtwork()
+        // Another track may have started while Music was answering.
+        guard track.isSameTrack(as: artworkTrack) else { return }
+        state.artwork = data.flatMap { ArtworkThumbnail.make(from: $0, maxPixel: 256) }
+        log.info("artwork: \(data?.count ?? 0, privacy: .public) bytes, attempt \(attempt, privacy: .public)")
+
+        // Right after a track change Music may not have the streamed artwork yet.
+        guard state.artwork == nil, attempt < Self.artworkAttempts else { return }
+        let delay = artworkRetryDelay
+        Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, track.isSameTrack(as: self.artworkTrack), self.isMusicRunning() else { return }
+            await self.loadArtwork(for: track, attempt: attempt + 1)
+        }
+    }
+
+    private func handle(_ error: Error) {
+        log.error("bridge error: \(String(describing: error), privacy: .public)")
+        switch error as? MusicBridgeError {
+        case .noAccess:
+            reset()
+            state.status = .noAccess
+        case .notRunning:
+            reset()
+        default:
+            break
+        }
+    }
+
+    private func reset() {
+        state.status = .notRunning
+        state.track = nil
+        state.clock = nil
+        state.artwork = nil
+        artworkTrack = nil
+        updatePolling()
+    }
+
+    private func updatePolling() {
+        let shouldPoll = isExpanded && state.status == .playing
+        if shouldPoll, pollTask == nil {
+            let interval = pollInterval
+            pollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: interval)
+                    guard !Task.isCancelled else { return }
+                    await self?.refresh()
+                }
+            }
+        } else if !shouldPoll, let task = pollTask {
+            task.cancel()
+            pollTask = nil
+        }
+    }
+}
+
+private final class PlayerInfoObserver: NSObject {
+    private let handler: (PlayerSnapshot) -> Void
+
+    init(handler: @escaping (PlayerSnapshot) -> Void) {
+        self.handler = handler
+    }
+
+    func start() {
+        // By default AppKit holds distributed notifications back once the app has been deactivated.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(received(_:)), name: Notification.Name("com.apple.Music.playerInfo"),
+            object: nil, suspensionBehavior: .deliverImmediately
+        )
+    }
+
+    func stop() {
+        DistributedNotificationCenter.default().removeObserver(self)
+    }
+
+    @objc private func received(_ note: Notification) {
+        handler(PlayerInfoParser.parse(note.userInfo))
+    }
+}

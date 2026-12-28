@@ -1,0 +1,250 @@
+import SwiftUI
+
+struct NotchView: View {
+    @ObservedObject var model: NotchViewModel
+    @ObservedObject var player: PlayerState
+
+    private var earsVisible: Bool { player.status.showsEars }
+
+    private var shapeSize: CGSize {
+        if model.isExpanded { return model.expandedSize }
+        let ears = earsVisible ? NotchGeometry.earWidth * 2 : 0
+        return CGSize(width: model.notchSize.width + ears, height: model.notchSize.height)
+    }
+
+    var body: some View {
+        let radius: CGFloat = model.isExpanded ? 22 : 10
+        let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
+
+        ZStack(alignment: .top) {
+            shape.fill(.black)
+            if model.isExpanded {
+                expandedContent.transition(.opacity)
+            } else if earsVisible {
+                collapsedContent.transition(.opacity)
+            }
+        }
+        .frame(width: shapeSize.width, height: shapeSize.height)
+        .clipShape(shape)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: model.isExpanded)
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: earsVisible)
+        .environment(\.colorScheme, .dark)
+        .ignoresSafeArea()
+    }
+
+    // MARK: - Collapsed
+
+    private var collapsedContent: some View {
+        HStack {
+            ArtworkView(image: player.artwork, size: 22)
+                .frame(width: NotchGeometry.earWidth)
+            Spacer()
+            EqualizerBars(isAnimating: player.status == .playing)
+                .frame(width: NotchGeometry.earWidth)
+        }
+        .frame(height: model.notchSize.height)
+    }
+
+    // MARK: - Expanded
+
+    // The artwork sits beside the notch and reaches below it; the two text lines start right under the notch.
+    private static let padding: CGFloat = 14
+    private static let topPadding: CGFloat = 8
+    private var artworkSize: CGFloat { model.notchSize.height + 30 }
+
+    private var expandedContent: some View {
+        Group {
+            switch player.status {
+            case .notRunning:
+                message("Музыка не запущена", button: "Открыть Музыку") { model.controller.openMusic() }
+            case .noAccess:
+                message("Нет доступа к Музыке", button: "Открыть настройки") { model.controller.openAutomationSettings() }
+            case .stopped, .paused, .playing:
+                if let track = player.track {
+                    VStack(spacing: 8) {
+                        trackRow(track)
+                        progressRow
+                        controls
+                    }
+                    .padding(.top, Self.topPadding)
+                } else {
+                    VStack(spacing: 10) {
+                        Text("Ничего не играет").font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+                        controls
+                    }
+                    .frame(maxHeight: .infinity)
+                    .padding(.top, model.notchSize.height)
+                }
+            }
+        }
+        .padding(.horizontal, Self.padding)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .topTrailing) { settingsButton }
+    }
+
+    private var settingsButton: some View {
+        Button {
+            model.showSettings()
+        } label: {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(width: 30, height: model.notchSize.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, Self.padding - 6)
+        .accessibilityLabel("Настройки")
+    }
+
+    private func message(_ text: String, button: String, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 10) {
+            Text(text).font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+            Button(button, action: action)
+                .buttonStyle(.plain)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(.white.opacity(0.18)))
+                .contentShape(Capsule())
+        }
+        .frame(maxHeight: .infinity)
+        .padding(.top, model.notchSize.height)
+    }
+
+    private func trackRow(_ track: TrackInfo) -> some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            ArtworkView(image: player.artwork, size: artworkSize)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title.isEmpty ? "Без названия" : track.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text([track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — "))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .frame(height: artworkSize)
+    }
+
+    private var progressRow: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            let clock = player.clock
+            let position = clock?.position(at: context.date) ?? 0
+            let duration = clock?.duration ?? 0
+            HStack(spacing: 8) {
+                Text(TimeFormat.clock(position))
+                ProgressBar(fraction: clock?.fraction(at: context.date) ?? 0) { fraction in
+                    Task { await model.controller.seek(toFraction: fraction) }
+                }
+                Text(duration > 0 ? TimeFormat.remaining(position: position, duration: duration) : "--:--")
+            }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 28) {
+            controlButton("backward.fill", size: 17, label: "Назад") { await model.controller.previous() }
+            controlButton(player.status == .playing ? "pause.fill" : "play.fill", size: 24,
+                          label: player.status == .playing ? "Пауза" : "Воспроизвести") {
+                await model.controller.togglePlayPause()
+            }
+            controlButton("forward.fill", size: 17, label: "Вперёд") { await model.controller.next() }
+        }
+    }
+
+    private func controlButton(_ symbol: String, size: CGFloat, label: String, action: @escaping () async -> Void) -> some View {
+        Button {
+            Task { await action() }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: size))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct ArtworkView: View {
+    let image: NSImage?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color.white.opacity(0.14)
+                    Image(systemName: "music.note")
+                        .font(.system(size: size * 0.45))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+    }
+}
+
+private struct EqualizerBars: NSViewRepresentable {
+    let isAnimating: Bool
+
+    func makeNSView(context: Context) -> EqualizerBarsView {
+        let view = EqualizerBarsView()
+        view.isAnimating = isAnimating
+        return view
+    }
+
+    func updateNSView(_ nsView: EqualizerBarsView, context: Context) {
+        nsView.isAnimating = isAnimating
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: EqualizerBarsView, context: Context) -> CGSize? {
+        EqualizerBarsView.size
+    }
+}
+
+private struct ProgressBar: View {
+    let fraction: Double
+    let onSeek: (Double) -> Void
+    @State private var dragFraction: Double?
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.25))
+                Capsule().fill(.white)
+                    .frame(width: geometry.size.width * (dragFraction ?? fraction))
+            }
+            .frame(height: 4)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { dragFraction = Self.fraction($0.location.x, in: geometry.size.width) }
+                    .onEnded { value in
+                        onSeek(Self.fraction(value.location.x, in: geometry.size.width))
+                        dragFraction = nil
+                    }
+            )
+        }
+        .frame(height: 14)
+    }
+
+    private static func fraction(_ x: CGFloat, in width: CGFloat) -> Double {
+        guard width > 0 else { return 0 }
+        return min(max(Double(x / width), 0), 1)
+    }
+}

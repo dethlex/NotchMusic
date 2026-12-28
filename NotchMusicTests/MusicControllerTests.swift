@@ -1,0 +1,357 @@
+import XCTest
+@testable import NotchMusic
+
+@MainActor
+private final class FakeMusicBridge: MusicBridge {
+    var live: Result<LiveSnapshot, MusicBridgeError> = .failure(.failed("unset"))
+    var artwork: Data? = TestImages.png(side: 8)
+    /// Replies for successive fetchArtwork calls; falls back to `artwork` when empty.
+    var artworkQueue: [Data?] = []
+    var onFetchLive: (() async -> Void)?
+    var onFetchArtwork: (() async -> Void)?
+    private(set) var calls: [String] = []
+
+    func count(_ name: String) -> Int { calls.filter { $0 == name }.count }
+
+    func fetchLive() async throws -> LiveSnapshot {
+        calls.append("fetchLive")
+        await onFetchLive?()
+        return try live.get()
+    }
+
+    func fetchArtwork() async throws -> Data? {
+        calls.append("fetchArtwork")
+        let hook = onFetchArtwork
+        onFetchArtwork = nil
+        await hook?()
+        return artworkQueue.isEmpty ? artwork : artworkQueue.removeFirst()
+    }
+
+    var onCommand: (() async -> Void)?
+    var commandError: MusicBridgeError?
+
+    private func command(_ name: String) async throws {
+        calls.append(name)
+        await onCommand?()
+        if let commandError { throw commandError }
+    }
+
+    func playPause() async throws { try await command("playPause") }
+    func nextTrack() async throws { try await command("nextTrack") }
+    func backTrack() async throws { try await command("backTrack") }
+    func setPosition(_ seconds: TimeInterval) async throws { try await command("setPosition(\(Int(seconds)))") }
+}
+
+@MainActor
+final class MusicControllerTests: XCTestCase {
+    private var bridge: FakeMusicBridge!
+    private var running = true
+    private var controller: MusicController!
+    private let t0 = Date(timeIntervalSinceReferenceDate: 2_000_000)
+
+    override func setUp() async throws {
+        bridge = FakeMusicBridge()
+        running = true
+        controller = MusicController(
+            bridge: bridge, isMusicRunning: { [unowned self] in self.running }, now: { [t0] in t0 },
+            pollInterval: .milliseconds(20), artworkRetryDelay: .milliseconds(20)
+        )
+    }
+
+    private func track(_ title: String = "Song", duration: TimeInterval = 223) -> TrackInfo {
+        TrackInfo(title: title, artist: "Band", album: "LP", duration: duration)
+    }
+
+    private func setLive(_ status: PlaybackStatus, _ track: TrackInfo?, position: TimeInterval = 72) {
+        bridge.live = .success(LiveSnapshot(snapshot: PlayerSnapshot(status: status, track: track), position: position))
+    }
+
+    func testNotRunningNeverTouchesBridge() async {
+        running = false
+        await controller.refresh()
+        await controller.togglePlayPause()
+        await controller.next()
+        await controller.previous()
+        await controller.seek(toFraction: 0.5)
+        await controller.setExpanded(true)?.value
+        XCTAssertEqual(bridge.calls, [])
+        XCTAssertEqual(controller.state.status, .notRunning)
+    }
+
+    func testRefreshFillsState() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertEqual(controller.state.status, .playing)
+        XCTAssertEqual(controller.state.track, track())
+        XCTAssertEqual(controller.state.clock, PlaybackClock(position: 72, measuredAt: t0, duration: 223, isPlaying: true))
+        XCTAssertEqual(bridge.count("fetchArtwork"), 1)
+    }
+
+    func testArtworkFetchedOncePerTrack() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        await controller.refresh()
+        XCTAssertEqual(bridge.count("fetchArtwork"), 1)
+        setLive(.playing, track("Other"))
+        await controller.refresh()
+        XCTAssertEqual(bridge.count("fetchArtwork"), 2)
+    }
+
+    func testNoAccessThenRecovery() async {
+        bridge.live = .failure(.noAccess)
+        await controller.refresh()
+        XCTAssertEqual(controller.state.status, .noAccess)
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertEqual(controller.state.status, .playing)
+    }
+
+    func testFailedKeepsState() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        bridge.live = .failure(.failed("x"))
+        await controller.refresh()
+        XCTAssertEqual(controller.state.status, .playing)
+        XCTAssertEqual(controller.state.track, track())
+    }
+
+    func testTerminateResetsAndStopsCalls() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertNotNil(controller.state.artwork)
+        await controller.setExpanded(true)?.value
+        running = false
+        controller.musicDidTerminate()
+        XCTAssertEqual(controller.state.status, .notRunning)
+        XCTAssertNil(controller.state.track)
+        XCTAssertNil(controller.state.clock)
+        XCTAssertNil(controller.state.artwork)
+        XCTAssertFalse(controller.isPolling)
+        let before = bridge.calls.count
+        await controller.refresh()
+        XCTAssertEqual(bridge.calls.count, before)
+    }
+
+    func testPlayerInfoUpdatesWithoutBridgeWhenCollapsed() async {
+        await controller.handlePlayerInfo([
+            "Player State": "Paused", "Name": "Song", "Artist": "Band", "Album": "LP", "Total Time": 223_000,
+        ])
+        XCTAssertEqual(controller.state.status, .paused)
+        XCTAssertEqual(controller.state.track, track())
+        XCTAssertEqual(bridge.count("fetchLive"), 0)
+        XCTAssertEqual(bridge.count("fetchArtwork"), 1)
+    }
+
+    func testPlayerInfoWhileNotRunningIgnored() async {
+        running = false
+        await controller.handlePlayerInfo(["Player State": "Playing", "Name": "Song"])
+        XCTAssertEqual(controller.state.status, .notRunning)
+        XCTAssertEqual(bridge.calls, [])
+    }
+
+    func testCommandsCallBridgeThenRefresh() async {
+        setLive(.playing, track())
+        await controller.togglePlayPause()
+        await controller.next()
+        await controller.previous()
+        XCTAssertEqual(bridge.count("playPause"), 1)
+        XCTAssertEqual(bridge.count("nextTrack"), 1)
+        XCTAssertEqual(bridge.count("backTrack"), 1)
+        XCTAssertEqual(bridge.count("fetchLive"), 3)
+    }
+
+    func testSeek() async {
+        setLive(.playing, track(duration: 200))
+        await controller.refresh()
+        await controller.seek(toFraction: 0.25)
+        await controller.seek(toFraction: 1.7)
+        await controller.seek(toFraction: -1)
+        XCTAssertEqual(bridge.calls.filter { $0.hasPrefix("setPosition") }, ["setPosition(50)", "setPosition(200)", "setPosition(0)"])
+    }
+
+    func testSeekWithUnknownDurationDoesNothing() async {
+        setLive(.playing, track(duration: 0))
+        await controller.refresh()
+        await controller.seek(toFraction: 0.5)
+        XCTAssertEqual(bridge.calls.filter { $0.hasPrefix("setPosition") }, [])
+    }
+
+    func testDurationJitterBetweenSourcesKeepsArtworkAndPosition() async {
+        setLive(.playing, track(duration: 223.456), position: 72)
+        await controller.refresh()
+        await controller.handlePlayerInfo([
+            "Player State": "Paused", "Name": "Song", "Artist": "Band", "Album": "LP", "Total Time": 223_000,
+        ])
+        XCTAssertEqual(bridge.count("fetchArtwork"), 1)
+        XCTAssertEqual(controller.state.clock?.position, 72)
+        XCTAssertEqual(controller.state.status, .paused)
+    }
+
+    func testPollingOnlyWhileExpandedAndPlaying() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertFalse(controller.isPolling)
+        await controller.setExpanded(true)?.value
+        XCTAssertTrue(controller.isPolling)
+        setLive(.paused, track())
+        await controller.refresh()
+        XCTAssertFalse(controller.isPolling)
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertTrue(controller.isPolling)
+        controller.setExpanded(false)
+        XCTAssertFalse(controller.isPolling)
+    }
+
+    private let pausedInfo: [AnyHashable: Any] = [
+        "Player State": "Paused", "Name": "Song", "Artist": "Band", "Album": "LP", "Total Time": 223_000,
+    ]
+
+    func testTerminateDuringFetchIsNotApplied() async {
+        setLive(.playing, track())
+        bridge.onFetchLive = { [unowned self] in self.running = false }
+        await controller.refresh()
+        XCTAssertEqual(controller.state.status, .notRunning)
+        XCTAssertNil(controller.state.track)
+        XCTAssertEqual(bridge.count("fetchArtwork"), 0)
+    }
+
+    func testBridgeNotRunningErrorResets() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        bridge.live = .failure(.notRunning)
+        await controller.refresh()
+        XCTAssertEqual(controller.state.status, .notRunning)
+        XCTAssertNil(controller.state.track)
+        XCTAssertNil(controller.state.artwork)
+    }
+
+    func testNoAccessRecoversOnNotification() async {
+        bridge.live = .failure(.noAccess)
+        await controller.refresh()
+        setLive(.paused, track())
+        await controller.handlePlayerInfo(pausedInfo)
+        XCTAssertEqual(controller.state.status, .paused)
+        XCTAssertEqual(bridge.count("fetchLive"), 2)
+    }
+
+    func testArtworkRetriedWhenNotReady() async throws {
+        bridge.artworkQueue = [nil, TestImages.png(side: 40)]
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertNil(controller.state.artwork)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+        XCTAssertEqual(bridge.count("fetchArtwork"), 2)
+    }
+
+    func testArtworkRetriesAreBounded() async throws {
+        bridge.artwork = nil
+        setLive(.playing, track())
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(controller.state.artwork)
+        XCTAssertEqual(bridge.count("fetchArtwork"), 3)
+    }
+
+    func testStaleArtworkIsDiscarded() async {
+        // The nested fetch for the newer track answers first, then the older request returns.
+        bridge.artworkQueue = [TestImages.png(side: 40), TestImages.png(side: 10)]
+        bridge.onFetchArtwork = { [unowned self] in
+            var newer = self.pausedInfo
+            newer["Name"] = "Newer"
+            await self.controller.handlePlayerInfo(newer)
+        }
+        await controller.handlePlayerInfo(pausedInfo)
+        XCTAssertEqual(controller.state.track?.title, "Newer")
+        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+    }
+
+    func testPollingTicksOnlyWhileExpanded() async throws {
+        setLive(.playing, track())
+        await controller.setExpanded(true)?.value
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertGreaterThanOrEqual(bridge.count("fetchLive"), 3)
+        controller.setExpanded(false)
+        let afterCollapse = bridge.count("fetchLive")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(bridge.count("fetchLive"), afterCollapse)
+    }
+
+    // MARK: - Immediate feedback
+
+    private var seenStatus: PlaybackStatus?
+    private var seenClock: PlaybackClock?
+
+    private func recordStateWhenCommandArrives() {
+        bridge.onCommand = { [unowned self] in
+            self.seenStatus = self.controller.state.status
+            self.seenClock = self.controller.state.clock
+        }
+    }
+
+    func testPauseIsShownBeforeMusicAnswers() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        recordStateWhenCommandArrives()
+        setLive(.paused, track())
+        await controller.togglePlayPause()
+        XCTAssertEqual(seenStatus, .paused)
+        XCTAssertEqual(seenClock, PlaybackClock(position: 72, measuredAt: t0, duration: 223, isPlaying: false))
+        XCTAssertEqual(controller.state.status, .paused)
+    }
+
+    func testResumeIsShownBeforeMusicAnswers() async {
+        setLive(.paused, track())
+        await controller.refresh()
+        recordStateWhenCommandArrives()
+        setLive(.playing, track())
+        await controller.togglePlayPause()
+        XCTAssertEqual(seenStatus, .playing)
+        XCTAssertEqual(seenClock?.isPlaying, true)
+    }
+
+    func testToggleWhileStoppedIsNotGuessed() async {
+        setLive(.stopped, nil)
+        await controller.refresh()
+        recordStateWhenCommandArrives()
+        await controller.togglePlayPause()
+        XCTAssertEqual(seenStatus, .stopped)
+    }
+
+    func testSeekIsShownBeforeMusicAnswers() async {
+        setLive(.playing, track(duration: 200))
+        await controller.refresh()
+        recordStateWhenCommandArrives()
+        await controller.seek(toFraction: 0.25)
+        XCTAssertEqual(seenClock, PlaybackClock(position: 50, measuredAt: t0, duration: 200, isPlaying: true))
+    }
+
+    func testFailedCommandResyncsWithMusic() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        bridge.commandError = .failed("x")
+        await controller.togglePlayPause()
+        XCTAssertEqual(controller.state.status, .playing)
+        XCTAssertEqual(bridge.count("fetchLive"), 2)
+    }
+
+    // MARK: - Expansion order and shutdown
+
+    func testQuickExpandThenCollapseLeavesPollingOff() async {
+        setLive(.playing, track())
+        let pending = controller.setExpanded(true)
+        controller.setExpanded(false)
+        await pending?.value
+        XCTAssertEqual(controller.state.status, .playing)
+        XCTAssertFalse(controller.isPolling)
+    }
+
+    func testStopEndsPolling() async {
+        setLive(.playing, track())
+        await controller.setExpanded(true)?.value
+        XCTAssertTrue(controller.isPolling)
+        controller.stop()
+        XCTAssertFalse(controller.isPolling)
+    }
+}
