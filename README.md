@@ -110,3 +110,7 @@ xcodebuild test -project NotchMusic.xcodeproj -scheme NotchMusic -destination 'p
   to the notch.
 - Music reports a new favorite with a delay of a couple of seconds. The star
   changes at once and goes back if Music never confirms the change.
+
+## License
+
+[MIT](LICENSE)
