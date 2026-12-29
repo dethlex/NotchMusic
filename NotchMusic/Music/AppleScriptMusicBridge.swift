@@ -17,6 +17,7 @@ final class AppleScriptMusicBridge: MusicBridge, @unchecked Sendable {
     func playPause() async throws { try await command("playpause") }
     func nextTrack() async throws { try await command("next track") }
     func backTrack() async throws { try await command("back track") }
+    func revealTrack() async throws { try await command("reveal current track") }
 
     func setPosition(_ seconds: TimeInterval) async throws {
         try await command(String(format: "set player position to %.2f", seconds), cache: false)

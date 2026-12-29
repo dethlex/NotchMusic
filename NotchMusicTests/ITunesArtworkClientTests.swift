@@ -221,4 +221,53 @@ final class ITunesArtworkClientTests: XCTestCase {
             XCTFail("expected an error")
         } catch {}
     }
+
+    // MARK: - Song page
+
+    private func song(
+        _ title: String, album: String = "Album", artist: String = "Artist",
+        page: String? = "https://music.apple.com/us/album/song/1?i=2&uo=4"
+    ) -> [String: Any] {
+        var record: [String: Any] = ["trackName": title, "collectionName": album, "artistName": artist]
+        record["trackViewUrl"] = page
+        return record
+    }
+
+    func testPageIsALinkForMusicToTheSongOnItsAlbum() async throws {
+        transport.reply("/search", entity: "song", results: [song("Song")])
+        let page = try await client.page(for: track)
+        XCTAssertEqual(page?.absoluteString, "music://music.apple.com/us/album/song/1?i=2")
+        XCTAssertEqual(transport.requests, [ITunesArtworkClient.songSearchRequest(for: track)])
+    }
+
+    func testPageIsTakenFromTheClosestTitleOnTheClosestAlbum() async throws {
+        transport.reply("/search", results: [
+            song("Song", album: "Another", page: "https://music.apple.com/us/album/a/1?i=1"),
+            song("Song", artist: "Someone", page: "https://music.apple.com/us/album/a/1?i=2"),
+            song("Song (Live)", page: "https://music.apple.com/us/album/a/1?i=3"),
+            song("Song", album: "Album (Deluxe)", page: "https://music.apple.com/us/album/a/1?i=4"),
+            song("Song", page: "https://music.apple.com/us/album/a/1?i=5"),
+        ])
+        let page = try await client.page(for: track)
+        XCTAssertEqual(page?.query, "i=5")
+    }
+
+    func testNoPageForASongTheCatalogueDoesNotHave() async throws {
+        transport.reply("/search", results: [song("Other")])
+        let page = try await client.page(for: track)
+        XCTAssertNil(page)
+        XCTAssertEqual(transport.requests.count, 1)
+    }
+
+    func testOnlySongLinksToAppleMusicAreFollowed() async throws {
+        for link in [
+            nil, "http://music.apple.com/us/album/a/1?i=1", "https://music.apple.com.example.com/us/album/a/1?i=1",
+            "https://example.com/us/album/a/1?i=1", "https://music.apple.com/us/album/a/1", "file:///etc/hosts?i=1",
+        ] {
+            transport.reply("/search", results: [song("Song", page: link)])
+            let page = try await client.page(for: track)
+            XCTAssertNil(page, link ?? "no link")
+        }
+        XCTAssertEqual(transport.requests.count, 6)
+    }
 }

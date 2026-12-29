@@ -10,6 +10,7 @@ private struct SilentBridge: MusicBridge {
     func backTrack() async throws {}
     func setPosition(_ seconds: TimeInterval) async throws {}
     func setFavorite(_ favorite: Bool) async throws {}
+    func revealTrack() async throws {}
 }
 
 private struct FixedLyrics: LyricsProvider {

@@ -27,4 +27,6 @@ protocol MusicBridge: Sendable {
     func backTrack() async throws
     func setPosition(_ seconds: TimeInterval) async throws
     func setFavorite(_ favorite: Bool) async throws
+    /// Shows the current track in Music's own window.
+    func revealTrack() async throws
 }

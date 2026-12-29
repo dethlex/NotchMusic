@@ -8,6 +8,7 @@ final class MusicScriptsTests: XCTestCase {
         ("playpause", MusicScripts.command("playpause")),
         ("seek", MusicScripts.command("set player position to 12.50")),
         ("favorite", MusicScripts.command(MusicScripts.setFavorite(true))),
+        ("reveal", MusicScripts.command("reveal current track")),
         ("unfavorite", MusicScripts.command(MusicScripts.setFavorite(false))),
     ]
 
