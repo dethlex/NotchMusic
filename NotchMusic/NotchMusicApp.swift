@@ -31,14 +31,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lyrics.follow(controller.state)
         let announcer = TrackAnnouncer()
         announcer.follow(controller.state)
+        let equalizer = LiveEqualizer(makeTap: Self.audioTapFactory())
+        equalizer.follow(controller.state)
         let windowController = NotchWindowController(
-            model: NotchViewModel(controller: controller, lyrics: lyrics, announcer: announcer)
+            model: NotchViewModel(controller: controller, lyrics: lyrics, announcer: announcer, equalizer: equalizer)
         )
         windowController.start()
         controller.start()
 
         self.controller = controller
         self.windowController = windowController
+    }
+
+    private static func audioTapFactory() -> (() -> AudioTap)? {
+        guard #available(macOS 14.2, *) else { return nil }
+        return { MusicAudioTap() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

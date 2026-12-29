@@ -19,8 +19,11 @@ playback buttons, favorites, and lyrics that follow the music.
 - **A favorite star** to the right of the buttons: outlined when the track is
   not a favorite, filled when it is.
 - **Lyrics** under the buttons: the previous, current and next line.
-- **A menu under the gear**: Show Lyrics, Announce Track Changes, Launch at
-  Login, Quit.
+- **Live Equalizer**, off by default: the bars follow the real sound of Music
+  instead of running their own pattern. See
+  [Live Equalizer](#live-equalizer) for what it needs.
+- **A menu under the gear**: Show Lyrics, Announce Track Changes, Live
+  Equalizer, Launch at Login, Quit.
 
 The app has no Dock icon and no menu bar icon. To quit, use the gear in the
 expanded panel.
@@ -52,7 +55,7 @@ expanded panel.
 
 The released build is ad-hoc signed, without a developer certificate. Because
 of that, macOS asks for permission to control Music again after you install a
-new version.
+new version, and may do the same for Live Equalizer.
 
 ## What goes over the network
 
@@ -75,6 +78,32 @@ disk.
 
 Not every song has lyrics: when there are no time-synced lyrics, the panel
 looks the same as without them.
+
+## Live Equalizer
+
+Out of the box the equalizer bars are an animation that knows nothing about
+the music. Check **Live Equalizer** under the gear and each of the four bars
+shows one band of what Music is playing, from bass on the left to treble on
+the right.
+
+To do that the app has to listen to Music's output, so:
+
+- macOS asks for the **System Audio Recording** permission the first time. You
+  can change the answer later in System Settings → Privacy & Security →
+  Screen & System Audio Recording → System Audio Recording Only.
+- While the app listens, macOS shows its purple recording dot beside the
+  Control Center icon. That is every moment music plays, which is why the
+  setting is off by default.
+- Only Music is listened to, never other apps or the microphone. The sound is
+  turned into four numbers in memory and thrown away: nothing is recorded,
+  stored or sent anywhere.
+- The app listens only while the setting is on, music is playing and the
+  built-in display is in use. On pause the dot goes away.
+
+Without the permission, or whenever no sound arrives, the bars simply run
+their usual animation. The setting needs macOS 14.2 or later and is hidden on
+older systems. It has not been tried with AirPlay speakers, where the bars may
+run ahead of the sound.
 
 ## Building from source
 

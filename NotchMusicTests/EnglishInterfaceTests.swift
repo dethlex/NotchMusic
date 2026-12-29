@@ -30,4 +30,10 @@ final class EnglishInterfaceTests: XCTestCase {
         XCTAssertFalse(prompt.isEmpty)
         XCTAssertFalse(hasCyrillic(prompt), prompt)
     }
+
+    func testAudioPromptIsEnglish() throws {
+        let prompt = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "NSAudioCaptureUsageDescription") as? String)
+        XCTAssertFalse(prompt.isEmpty)
+        XCTAssertFalse(hasCyrillic(prompt), prompt)
+    }
 }
