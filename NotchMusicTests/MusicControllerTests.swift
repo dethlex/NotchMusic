@@ -851,4 +851,87 @@ final class MusicControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.status, .notRunning)
         XCTAssertEqual(bridge.count("fetchLive"), 2)
     }
+
+    // MARK: - Tint
+
+    private let orange = TestImages.png(side: 16, color: NSColor(srgbRed: 0.9, green: 0.5, blue: 0.1, alpha: 1))
+    private let blue = TestImages.png(side: 16, color: NSColor(srgbRed: 0.1, green: 0.2, blue: 0.9, alpha: 1))
+
+    private func hue(_ color: NSColor?) -> CGFloat? {
+        color?.usingColorSpace(.sRGB)?.hueComponent
+    }
+
+    func testTintComesFromTheArtwork() async throws {
+        bridge.artwork = blue
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertEqual(try XCTUnwrap(hue(controller.state.tint)), 0.65, accuracy: 0.05)
+    }
+
+    func testTintStaysWhileTheNextArtworkLoads() async throws {
+        bridge.artwork = orange
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertNotNil(controller.state.tint)
+
+        var whileLoading: (artwork: NSImage?, tint: NSColor?)?
+        bridge.onFetchArtwork = { [unowned self] in
+            whileLoading = (self.controller.state.artwork, self.controller.state.tint)
+        }
+        bridge.artwork = blue
+        setLive(.playing, track(album: "EP"))
+        await controller.refresh()
+        let seen = try XCTUnwrap(whileLoading)
+        XCTAssertNil(seen.artwork)
+        XCTAssertEqual(try XCTUnwrap(hue(seen.tint)), 0.083, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(hue(controller.state.tint)), 0.65, accuracy: 0.05)
+    }
+
+    func testTintIsDroppedWhenTheNextTrackHasNoPicture() async throws {
+        bridge.artwork = orange
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertNotNil(controller.state.tint)
+
+        bridge.artwork = nil
+        catalog.artwork = nil
+        setLive(.playing, track(album: "EP"))
+        await controller.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(controller.state.artwork)
+        XCTAssertNil(controller.state.tint)
+    }
+
+    func testTintIsDroppedWhenTheNextArtworkHasNoColour() async throws {
+        bridge.artwork = orange
+        setLive(.playing, track())
+        await controller.refresh()
+
+        bridge.artwork = TestImages.png(side: 16, color: NSColor(white: 0.5, alpha: 1))
+        setLive(.playing, track(album: "EP"))
+        await controller.refresh()
+        XCTAssertNotNil(controller.state.artwork)
+        XCTAssertNil(controller.state.tint)
+    }
+
+    func testTintIsDroppedWhenNothingPlays() async throws {
+        bridge.artwork = orange
+        setLive(.playing, track())
+        await controller.refresh()
+        XCTAssertNotNil(controller.state.tint)
+
+        setLive(.stopped, nil)
+        await controller.refresh()
+        XCTAssertNil(controller.state.tint)
+    }
+
+    func testTintIsDroppedWhenMusicQuits() async throws {
+        bridge.artwork = orange
+        setLive(.playing, track())
+        await controller.refresh()
+
+        bridge.live = .failure(.notRunning)
+        await controller.refresh()
+        XCTAssertNil(controller.state.tint)
+    }
 }

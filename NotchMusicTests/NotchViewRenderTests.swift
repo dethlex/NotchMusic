@@ -26,7 +26,7 @@ final class NotchViewRenderTests: XCTestCase {
 
     private func render(
         _ name: String, expanded: Bool, lyrics: SyncedLyrics? = nil, isShowcase: Bool = false,
-        configure: (PlayerState) -> Void
+        announcing: Bool = false, configure: (PlayerState) -> Void
     ) async throws {
         let controller = MusicController(bridge: SilentBridge(), isMusicRunning: { false })
         configure(controller.state)
@@ -38,12 +38,15 @@ final class NotchViewRenderTests: XCTestCase {
         XCTAssertEqual(store.showsLyrics, lyrics != nil)
 
         let height = 142 + (store.showsLyrics ? NotchGeometry.lyricsHeight : 0)
-        let model = NotchViewModel(controller: controller, lyrics: store)
+        let announcer = TrackAnnouncer(defaults: defaults, duration: .seconds(60))
+        if announcing, let track = controller.state.track { announcer.announce(track) }
+        defer { announcer.dismiss() }
+        let model = NotchViewModel(controller: controller, lyrics: store, announcer: announcer)
         model.isExpanded = expanded
         model.notchSize = CGSize(width: 185, height: 32)
         model.expandedSize = CGSize(width: 380, height: height)
 
-        let view = NotchView(model: model, player: controller.state, lyrics: store)
+        let view = NotchView(model: model, player: controller.state, lyrics: store, announcer: announcer)
             .frame(width: 380, height: height)
             .background(isShowcase ? Color.clear : Color(white: 0.55))
             // Stand-in for the hardware notch, to see what it would cover; the showcase paints it as it looks.
@@ -97,6 +100,15 @@ final class NotchViewRenderTests: XCTestCase {
     func testRendersEveryState() async throws {
         try await render("collapsed-idle", expanded: false) { _ in }
         try await render("collapsed-playing", expanded: false, configure: playing)
+        try await render("collapsed-announcement-long", expanded: false, announcing: true, configure: playing)
+        try await render("collapsed-announcement", expanded: false, announcing: true) { state in
+            self.playing(state)
+            state.track = TrackInfo(title: "Midnight Drive", artist: "Harbor Lanes", album: "First Light", duration: 223)
+        }
+        try await render("collapsed-announcement-stopped", expanded: false, announcing: true) { state in
+            self.playing(state)
+            state.status = .stopped
+        }
         try await render("expanded-playing", expanded: true, configure: playing)
         try await render("expanded-favorite", expanded: true) { state in
             self.playing(state)

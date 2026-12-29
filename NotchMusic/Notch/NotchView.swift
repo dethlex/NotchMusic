@@ -4,13 +4,16 @@ struct NotchView: View {
     @ObservedObject var model: NotchViewModel
     @ObservedObject var player: PlayerState
     @ObservedObject var lyrics: LyricsStore
+    @ObservedObject var announcer: TrackAnnouncer
 
     private var earsVisible: Bool { player.status.showsEars }
+    private var announced: TrackInfo? { earsVisible ? announcer.track : nil }
 
     private var shapeSize: CGSize {
         if model.isExpanded { return model.expandedSize }
         let ears = earsVisible ? NotchGeometry.earWidth * 2 : 0
-        return CGSize(width: model.notchSize.width + ears, height: model.notchSize.height)
+        let strip = announced == nil ? 0 : NotchGeometry.announcementHeight
+        return CGSize(width: model.notchSize.width + ears, height: model.notchSize.height + strip)
     }
 
     var body: some View {
@@ -28,9 +31,10 @@ struct NotchView: View {
         .frame(width: shapeSize.width, height: shapeSize.height)
         .clipShape(shape)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: model.isExpanded)
-        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: earsVisible)
-        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: model.expandedSize)
+        .animation(NotchMotion.animation(growing: model.isExpanded), value: model.isExpanded)
+        .animation(NotchMotion.animation(growing: earsVisible), value: earsVisible)
+        .animation(NotchMotion.animation(growing: announced != nil), value: announced)
+        .animation(NotchMotion.animation(growing: true), value: model.expandedSize)
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
@@ -38,14 +42,33 @@ struct NotchView: View {
     // MARK: - Collapsed
 
     private var collapsedContent: some View {
-        HStack {
-            ArtworkView(image: player.artwork, size: 22)
-                .frame(width: NotchGeometry.earWidth)
-            Spacer()
-            EqualizerBars(isAnimating: player.status == .playing)
-                .frame(width: NotchGeometry.earWidth)
+        VStack(spacing: 0) {
+            HStack {
+                ArtworkView(image: player.artwork, size: 22)
+                    .frame(width: NotchGeometry.earWidth)
+                Spacer()
+                EqualizerBars(isAnimating: player.status == .playing, tint: player.tint)
+                    .frame(width: NotchGeometry.earWidth)
+            }
+            .frame(height: model.notchSize.height)
+            if let announced {
+                announcement(announced).transition(.opacity)
+            }
         }
-        .frame(height: model.notchSize.height)
+    }
+
+    // The notch hides everything at its own height, so the track is named in a strip below it.
+    private func announcement(_ track: TrackInfo) -> some View {
+        let title = Text(track.title.isEmpty ? "Untitled" : track.title).foregroundStyle(.white)
+        let artist = Text(track.artist.isEmpty ? "" : " — \(track.artist)").foregroundStyle(.white.opacity(0.6))
+        return (title + artist)
+            .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 3)
+            .frame(maxWidth: .infinity)
+            .frame(height: NotchGeometry.announcementHeight)
     }
 
     // MARK: - Expanded
@@ -121,18 +144,27 @@ struct NotchView: View {
     }
 
     private func trackRow(_ track: TrackInfo) -> some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            ArtworkView(image: player.artwork, size: artworkSize)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title.isEmpty ? "Untitled" : track.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text([track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — "))
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.6))
+        HStack(alignment: .bottom, spacing: 0) {
+            Button {
+                model.controller.openMusic()
+            } label: {
+                HStack(alignment: .bottom, spacing: 12) {
+                    ArtworkView(image: player.artwork, size: artworkSize)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title.isEmpty ? "Untitled" : track.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text([track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — "))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                }
+                .contentShape(Rectangle())
             }
-            .lineLimit(1)
-            .truncationMode(.tail)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Music")
             Spacer(minLength: 0)
         }
         .frame(height: artworkSize)
@@ -225,15 +257,17 @@ private struct ArtworkView: View {
 
 private struct EqualizerBars: NSViewRepresentable {
     let isAnimating: Bool
+    let tint: NSColor?
 
     func makeNSView(context: Context) -> EqualizerBarsView {
         let view = EqualizerBarsView()
-        view.isAnimating = isAnimating
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ nsView: EqualizerBarsView, context: Context) {
         nsView.isAnimating = isAnimating
+        nsView.tint = tint ?? .white
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: EqualizerBarsView, context: Context) -> CGSize? {

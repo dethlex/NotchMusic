@@ -287,6 +287,7 @@ final class MusicController {
         } else {
             state.clock = nil
             state.artwork = nil
+            state.tint = nil
             artworkTrack = nil
             forgetFavorite()
         }
@@ -355,6 +356,8 @@ final class MusicController {
         // Right after a track change Music may not have the streamed artwork yet.
         guard attempt < Self.artworkAttempts else {
             await loadCatalogArtwork(for: track)
+            // No picture anywhere: the colour of the previous track must not stay.
+            if track.isSameTrack(as: artworkTrack), state.artwork == nil { state.tint = nil }
             return
         }
         let delay = artworkRetryDelay
@@ -421,6 +424,7 @@ final class MusicController {
         state.track = nil
         state.clock = nil
         state.artwork = nil
+        state.tint = nil
         artworkTrack = nil
         forgetFavorite()
         updatePolling()

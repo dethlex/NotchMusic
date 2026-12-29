@@ -29,7 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         let lyrics = LyricsStore(provider: LRCLIBClient())
         lyrics.follow(controller.state)
-        let windowController = NotchWindowController(model: NotchViewModel(controller: controller, lyrics: lyrics))
+        let announcer = TrackAnnouncer()
+        announcer.follow(controller.state)
+        let windowController = NotchWindowController(
+            model: NotchViewModel(controller: controller, lyrics: lyrics, announcer: announcer)
+        )
         windowController.start()
         controller.start()
 
