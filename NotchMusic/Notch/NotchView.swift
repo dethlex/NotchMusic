@@ -146,7 +146,7 @@ struct NotchView: View {
     private func trackRow(_ track: TrackInfo) -> some View {
         HStack(alignment: .bottom, spacing: 0) {
             Button {
-                model.controller.openMusic()
+                model.controller.openSong()
             } label: {
                 HStack(alignment: .bottom, spacing: 12) {
                     ArtworkView(image: player.artwork, size: artworkSize)
@@ -164,7 +164,7 @@ struct NotchView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Open Music")
+            .accessibilityLabel("Show Song in Music")
             Spacer(minLength: 0)
         }
         .frame(height: artworkSize)

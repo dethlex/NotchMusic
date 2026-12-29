@@ -5,8 +5,13 @@ protocol ArtworkProvider: Sendable {
     func artwork(for track: TrackInfo) async throws -> Data?
 }
 
-/// Album artwork from Apple's public catalogue search, which needs no key or account.
-struct ITunesArtworkClient: ArtworkProvider {
+protocol SongPageProvider: Sendable {
+    /// The song's place on its album page, as a link for the Music app; nil when the catalogue has no such song.
+    func page(for track: TrackInfo) async throws -> URL?
+}
+
+/// Album artwork and song pages from Apple's public catalogue search, which needs no key or account.
+struct ITunesArtworkClient: ArtworkProvider, SongPageProvider {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     enum Failure: Error {
@@ -44,19 +49,40 @@ struct ITunesArtworkClient: ArtworkProvider {
         return data.isEmpty ? nil : data
     }
 
+    func page(for track: TrackInfo) async throws -> URL? {
+        guard var search = Self.songSearchRequest(for: track) else { return nil }
+        // Someone is waiting for the page, and one that opens much later would only get in the way.
+        search.timeoutInterval = 4
+        let found = try JSONDecoder().decode(Reply.self, from: try await send(search)).results
+        return found
+            .compactMap { record -> (extra: Int, page: URL)? in
+                guard let artist = record.artistName, LooseName.matches(artist, track.artist),
+                      let album = record.collectionName, LooseName.matches(album, track.album),
+                      let title = record.trackName, LooseName.matches(title, track.title),
+                      let page = record.trackViewUrl.flatMap(Self.pageURL) else { return nil }
+                return (Self.extra(album, track.album) + Self.extra(title, track.title), page)
+            }
+            .min { $0.extra < $1.extra }?
+            .page
+    }
+
     /// Album and song records both name the artist, the album and its picture.
     private func bestPicture(_ search: URLRequest, for track: TrackInfo) async throws -> URL? {
         let found = try JSONDecoder().decode(Reply.self, from: try await send(search)).results
-        let wanted = LooseName.letters(track.album)
         return found
             .compactMap { record -> (extra: Int, picture: URL)? in
                 guard let artist = record.artistName, LooseName.matches(artist, track.artist),
                       let album = record.collectionName, LooseName.matches(album, track.album),
                       let picture = record.artworkUrl100.flatMap(Self.pictureURL) else { return nil }
-                return (abs(LooseName.letters(album).count - wanted.count), picture)
+                return (Self.extra(album, track.album), picture)
             }
             .min { $0.extra < $1.extra }?
             .picture
+    }
+
+    /// How much longer or shorter one spelling is than the other.
+    private static func extra(_ found: String, _ wanted: String) -> Int {
+        abs(LooseName.letters(found).count - LooseName.letters(wanted).count)
     }
 
     static func searchRequest(for track: TrackInfo) -> URLRequest? {
@@ -101,9 +127,11 @@ struct ITunesArtworkClient: ArtworkProvider {
         var artistName: String?
         var collectionName: String?
         var artworkUrl100: String?
+        var trackName: String?
+        var trackViewUrl: String?
 
         enum CodingKeys: CodingKey {
-            case artistName, collectionName, artworkUrl100
+            case artistName, collectionName, artworkUrl100, trackName, trackViewUrl
         }
 
         // Field by field: one record with an unexpected value must not spoil the whole answer.
@@ -112,6 +140,8 @@ struct ITunesArtworkClient: ArtworkProvider {
             artistName = try? container.decode(String.self, forKey: .artistName)
             collectionName = try? container.decode(String.self, forKey: .collectionName)
             artworkUrl100 = try? container.decode(String.self, forKey: .artworkUrl100)
+            trackName = try? container.decode(String.self, forKey: .trackName)
+            trackViewUrl = try? container.decode(String.self, forKey: .trackViewUrl)
         }
     }
 
@@ -122,6 +152,16 @@ struct ITunesArtworkClient: ArtworkProvider {
               let host = url.host, host.hasSuffix(".mzstatic.com") else { return nil }
         let format = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
         return url.deletingLastPathComponent().appendingPathComponent("\(pictureSide)x\(pictureSide)bb.\(format)")
+    }
+
+    /// The catalogue's web address of the song, rewritten for the Music app. "i" is the song on the album page.
+    private static func pageURL(_ link: String) -> URL? {
+        guard var components = URLComponents(string: link), components.scheme == "https",
+              components.host == "music.apple.com",
+              let song = components.queryItems?.first(where: { $0.name == "i" }) else { return nil }
+        components.scheme = "music"
+        components.queryItems = [song]
+        return components.url
     }
 
     private static func request(_ url: URL) -> URLRequest {

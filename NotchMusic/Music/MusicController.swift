@@ -21,6 +21,10 @@ final class MusicController {
     /// with the picture of an album played earlier; the same bytes under another album name are that left-over.
     private var lastArtwork: (data: Data, track: TrackInfo)?
     private let artworkProvider: ArtworkProvider?
+    private let songPages: SongPageProvider?
+    /// Brings Music to the front, at the given page if there is one.
+    private let openInMusic: (URL?) -> Void
+    private var songPageTask: Task<Void, Never>?
     /// What the catalogue said about an album, a missing picture included, so it is asked once per album.
     private var catalogAnswers: [AlbumKey: NSImage?] = [:]
     private var isCatalogSuspended = false
@@ -45,6 +49,8 @@ final class MusicController {
     init(
         bridge: MusicBridge,
         artworkProvider: ArtworkProvider? = nil,
+        songPages: SongPageProvider? = nil,
+        openInMusic: @escaping (URL?) -> Void = MusicController.showMusic,
         isMusicRunning: @escaping () -> Bool,
         now: @escaping () -> Date = Date.init,
         pollInterval: Duration = .seconds(1),
@@ -54,6 +60,8 @@ final class MusicController {
     ) {
         self.bridge = bridge
         self.artworkProvider = artworkProvider
+        self.songPages = songPages
+        self.openInMusic = openInMusic
         self.isMusicRunning = isMusicRunning
         self.now = now
         self.pollInterval = pollInterval
@@ -186,9 +194,51 @@ final class MusicController {
         await command { try await $0.setPosition(target) }
     }
 
-    func openMusic() {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.musicBundleID) else { return }
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    func openMusic() { openInMusic(nil) }
+
+    /// Music comes to the front at once; the song on its album page follows when the catalogue answers.
+    @discardableResult
+    func openSong() -> Task<Void, Never>? {
+        openMusic()
+        songPageTask?.cancel()
+        songPageTask = nil
+        guard let track = state.track else { return nil }
+        let task = Task { await showInMusic(track) }
+        songPageTask = task
+        return task
+    }
+
+    private func showInMusic(_ track: TrackInfo) async {
+        var page: URL?
+        do {
+            page = try await songPages?.page(for: track)
+        } catch {
+            let failure = error as NSError
+            log.error("song page failed: \(failure.domain, privacy: .public) \(failure.code, privacy: .public)")
+        }
+        // Music may have quit meanwhile, and a link would launch it again.
+        guard !Task.isCancelled, isMusicRunning() else { return }
+        if let page {
+            log.info("song page opened")
+            return openInMusic(page)
+        }
+        guard track.isSameTrack(as: state.track) else { return }
+        do {
+            try await bridge.revealTrack()
+            log.info("song revealed")
+        } catch {
+            log.error("song not revealed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    nonisolated private static func showMusic(at page: URL?) {
+        guard let music = NSWorkspace.shared.urlForApplication(withBundleIdentifier: musicBundleID) else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        if let page {
+            NSWorkspace.shared.open([page], withApplicationAt: music, configuration: configuration)
+        } else {
+            NSWorkspace.shared.openApplication(at: music, configuration: configuration)
+        }
     }
 
     func openAutomationSettings() {

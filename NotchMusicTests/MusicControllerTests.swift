@@ -43,6 +43,25 @@ private final class FakeMusicBridge: MusicBridge {
     func backTrack() async throws { try await command("backTrack") }
     func setPosition(_ seconds: TimeInterval) async throws { try await command("setPosition(\(Int(seconds)))") }
     func setFavorite(_ favorite: Bool) async throws { try await command("setFavorite(\(favorite))") }
+    func revealTrack() async throws { try await command("revealTrack") }
+}
+
+@MainActor
+private final class FakeSongPages: SongPageProvider {
+    var page: URL?
+    var failure: Error?
+    var onRequest: (() async -> Void)?
+    private(set) var requests: [TrackInfo] = []
+
+    func page(for track: TrackInfo) async throws -> URL? {
+        requests.append(track)
+        let answer = page
+        let hook = onRequest
+        onRequest = nil
+        await hook?()
+        if let failure { throw failure }
+        return answer
+    }
 }
 
 @MainActor
@@ -66,6 +85,9 @@ private final class FakeArtworkCatalog: ArtworkProvider {
 final class MusicControllerTests: XCTestCase {
     private var bridge: FakeMusicBridge!
     private var catalog: FakeArtworkCatalog!
+    private var pages: FakeSongPages!
+    /// What Music was asked to show: nil is just its window.
+    private var opened: [URL?] = []
     private var running = true
     private var controller: MusicController!
     private let t0 = Date(timeIntervalSinceReferenceDate: 2_000_000)
@@ -73,9 +95,12 @@ final class MusicControllerTests: XCTestCase {
     override func setUp() async throws {
         bridge = FakeMusicBridge()
         catalog = FakeArtworkCatalog()
+        pages = FakeSongPages()
+        opened = []
         running = true
         controller = MusicController(
             bridge: bridge, artworkProvider: catalog,
+            songPages: pages, openInMusic: { [unowned self] in self.opened.append($0) },
             isMusicRunning: { [unowned self] in self.running }, now: { [t0] in t0 },
             pollInterval: .milliseconds(20), artworkRetryDelay: .milliseconds(20), settleInterval: .milliseconds(10),
             favoriteSettleInterval: .milliseconds(5)
@@ -92,6 +117,96 @@ final class MusicControllerTests: XCTestCase {
         bridge.live = .success(LiveSnapshot(
             snapshot: PlayerSnapshot(status: status, track: track), position: position, isFavorite: favorite
         ))
+    }
+
+    // MARK: - Opening the song
+
+    private let songPage = URL(string: "music://music.apple.com/us/album/lp/1?i=2")!
+
+    func testOpenSongShowsMusicAtOnceThenTheSongOnItsAlbum() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        pages.page = songPage
+        var openedBeforeTheAnswer: [URL?] = []
+        pages.onRequest = { [unowned self] in openedBeforeTheAnswer = self.opened }
+
+        await controller.openSong()?.value
+        XCTAssertEqual(openedBeforeTheAnswer, [nil])
+        XCTAssertEqual(opened, [nil, songPage])
+        XCTAssertEqual(pages.requests, [track()])
+        XCTAssertEqual(bridge.count("revealTrack"), 0)
+    }
+
+    func testSongMissingFromTheCatalogueIsRevealedInTheLibrary() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        await controller.openSong()?.value
+        XCTAssertEqual(opened, [nil])
+        XCTAssertEqual(bridge.count("revealTrack"), 1)
+    }
+
+    func testSongIsRevealedWhenTheCatalogueFails() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        pages.failure = URLError(.notConnectedToInternet)
+        await controller.openSong()?.value
+        XCTAssertEqual(opened, [nil])
+        XCTAssertEqual(bridge.count("revealTrack"), 1)
+    }
+
+    func testFailedRevealLeavesThePanelAsItWas() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        bridge.commandError = .failed("not in the library")
+        await controller.openSong()?.value
+        XCTAssertEqual(bridge.count("revealTrack"), 1)
+        XCTAssertEqual(controller.state.status, .playing)
+        XCTAssertEqual(controller.state.track, track())
+    }
+
+    func testAnotherTrackIsNotRevealedInsteadOfTheClickedOne() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        pages.onRequest = { [unowned self] in
+            self.setLive(.playing, self.track("Next"))
+            await self.controller.refresh()
+        }
+        await controller.openSong()?.value
+        XCTAssertEqual(pages.requests, [track()])
+        XCTAssertEqual(bridge.count("revealTrack"), 0)
+    }
+
+    func testMusicThatQuitMeanwhileIsNotLaunchedAgain() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        pages.page = songPage
+        pages.onRequest = { [unowned self] in self.running = false }
+        await controller.openSong()?.value
+        XCTAssertEqual(pages.requests.count, 1)
+        XCTAssertEqual(opened, [nil])
+        XCTAssertEqual(bridge.count("revealTrack"), 0)
+    }
+
+    func testOnlyTheLastClickOpensAPage() async {
+        setLive(.playing, track())
+        await controller.refresh()
+        pages.page = songPage
+        let later = URL(string: "music://music.apple.com/us/album/lp/1?i=3")!
+        var second: Task<Void, Never>?
+        pages.onRequest = { [unowned self] in
+            self.pages.page = later
+            second = self.controller.openSong()
+        }
+        await controller.openSong()?.value
+        await second?.value
+        XCTAssertEqual(opened, [nil, nil, later])
+    }
+
+    func testOpenSongWithoutATrackOnlyShowsMusic() async {
+        await controller.openSong()?.value
+        XCTAssertEqual(opened, [nil])
+        XCTAssertEqual(pages.requests, [])
+        XCTAssertEqual(bridge.count("revealTrack"), 0)
     }
 
     // MARK: - Favorite

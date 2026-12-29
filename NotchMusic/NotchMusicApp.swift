@@ -21,8 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Unit tests are hosted by the app; they must not create the panel or touch Music.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
 
+        let catalogue = ITunesArtworkClient()
         let controller = MusicController(
-            bridge: AppleScriptMusicBridge(), artworkProvider: ITunesArtworkClient(),
+            bridge: AppleScriptMusicBridge(), artworkProvider: catalogue, songPages: catalogue,
             isMusicRunning: {
                 !NSRunningApplication.runningApplications(withBundleIdentifier: MusicController.musicBundleID).isEmpty
             }
