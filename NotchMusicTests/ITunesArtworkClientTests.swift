@@ -125,7 +125,7 @@ final class ITunesArtworkClientTests: XCTestCase {
         ])
         let found = try await client.artwork(for: track)
         XCTAssertNil(found)
-        XCTAssertEqual(transport.requests.count, 4)
+        XCTAssertEqual(transport.requests.count, 5)
     }
 
     func testPictureIsTakenOnlyFromApple() async throws {
@@ -134,7 +134,7 @@ final class ITunesArtworkClientTests: XCTestCase {
             let found = try await client.artwork(for: track)
             XCTAssertNil(found, host)
         }
-        XCTAssertEqual(transport.requests.count, 12)
+        XCTAssertEqual(transport.requests.count, 15)
     }
 
     func testFailedSearchIsAnErrorNotAMissingPicture() async {
@@ -199,14 +199,14 @@ final class ITunesArtworkClientTests: XCTestCase {
     }
 
     func testSongsOfOtherAlbumsAndArtistsAreSkipped() async throws {
-        transport.reply("/search", entity: "album", results: [])
+        transport.reply("/search", results: [])
         transport.reply("/search", entity: "song", results: [
             album("Other"),
             album("Album", artist: "Somebody Else"),
         ])
         let found = try await client.artwork(for: track)
         XCTAssertNil(found)
-        XCTAssertEqual(transport.requests.count, 4)
+        XCTAssertEqual(transport.requests.count, 5)
     }
 
     func testSongsAreNotSearchedWithoutATitle() async throws {
@@ -215,7 +215,7 @@ final class ITunesArtworkClientTests: XCTestCase {
         transport.reply("/search", results: [])
         let found = try await client.artwork(for: untitled)
         XCTAssertNil(found)
-        XCTAssertEqual(try transport.requests.map { try query(of: $0)["entity"] }, ["album", "album"])
+        XCTAssertEqual(try transport.requests.map { try query(of: $0)["entity"] }, ["album", "album", "musicArtist"])
     }
 
     func testFailedSongSearchIsAnError() async {
@@ -261,7 +261,7 @@ final class ITunesArtworkClientTests: XCTestCase {
         transport.reply("/search", results: [song("Other")])
         let page = try await client.page(for: track)
         XCTAssertNil(page)
-        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertEqual(transport.requests.count, 3)
     }
 
     func testOnlySongLinksToAppleMusicAreFollowed() async throws {
@@ -273,7 +273,7 @@ final class ITunesArtworkClientTests: XCTestCase {
             let page = try await client.page(for: track)
             XCTAssertNil(page, link ?? "no link")
         }
-        XCTAssertEqual(transport.requests.count, 12)
+        XCTAssertEqual(transport.requests.count, 18)
     }
 
     // MARK: - British catalogue, for albums the American one does not have
@@ -317,5 +317,84 @@ final class ITunesArtworkClientTests: XCTestCase {
         _ = try? await client.artwork(for: track)
         _ = try? await client.page(for: track)
         XCTAssertEqual(transport.requests.count, 2)
+    }
+
+    // MARK: - The artist's list of albums, for albums no search returns
+
+    private func listed(
+        _ name: String, picture: String = "/image/thumb/a/100x100bb.jpg",
+        page: String = "https://music.apple.com/us/album/a/1?uo=4"
+    ) -> [String: Any] {
+        var record = album(name, picture: picture)
+        record["collectionViewUrl"] = page
+        return record
+    }
+
+    private func replyWithArtists(_ artists: [(name: String, id: Int)]) {
+        transport.reply("/search", results: [])
+        transport.reply("/search", entity: "musicArtist", results: artists.map {
+            ["wrapperType": "artist", "artistName": $0.name, "artistId": $0.id]
+        })
+    }
+
+    func testAlbumNoSearchReturnsIsFoundInTheArtistsList() async throws {
+        replyWithArtists([("Artist", 7), ("Artist & Friends", 8), ("ARTIST", 9)])
+        transport.reply("/lookup", results: [
+            ["wrapperType": "artist", "artistName": "Artist", "artistId": 7],
+            listed("Other", picture: "/image/thumb/other/100x100bb.jpg"),
+            listed("Album", picture: "/image/thumb/wanted/100x100bb.jpg"),
+        ])
+        transport.reply("/image/thumb/wanted/300x300bb.jpg", body: picture)
+
+        let found = try await client.artwork(for: track)
+        XCTAssertEqual(found, picture)
+        guard transport.requests.count == 7 else { return XCTFail("\(transport.requests.count) requests") }
+        XCTAssertEqual(try query(of: transport.requests[4]), [
+            "term": "Artist", "media": "music", "entity": "musicArtist", "limit": "10",
+        ])
+        let list = transport.requests[5]
+        XCTAssertEqual(list.url?.host, "itunes.apple.com")
+        XCTAssertEqual(list.url?.path, "/lookup")
+        XCTAssertEqual(try query(of: list), ["id": "7,9", "entity": "album", "limit": "200"])
+        XCTAssertEqual(list.value(forHTTPHeaderField: "User-Agent"), "NotchMusic/1.0")
+    }
+
+    func testArtistsListIsAlsoReadInTheBritishCatalogue() async throws {
+        replyWithArtists([("Artist", 7)])
+        transport.reply("/lookup", results: [listed("Other")])
+        transport.reply("/lookup", entity: "album", country: "GB", results: [listed("Album")])
+        transport.reply("/image/thumb/a/300x300bb.jpg", body: picture)
+        let found = try await client.artwork(for: track)
+        XCTAssertEqual(found, picture)
+    }
+
+    /// The list holds everything the artist released, so a name that merely contains the other proves nothing.
+    func testOnlyTheSameAlbumNameIsTakenFromTheList() async throws {
+        let short = TrackInfo(title: "Song", artist: "Artist", album: "IV", duration: 200)
+        let symbols = TrackInfo(title: "Song", artist: "Artist", album: "÷", duration: 200)
+        replyWithArtists([("Artist", 7)])
+        transport.reply("/lookup", results: [listed("Live"), listed("?")])
+        for track in [short, symbols] {
+            let found = try await client.artwork(for: track)
+            XCTAssertNil(found, track.album)
+            let page = try await client.page(for: track)
+            XCTAssertNil(page, track.album)
+        }
+    }
+
+    func testPageOfASongNoSearchReturnsIsItsAlbum() async throws {
+        replyWithArtists([("Artist", 7)])
+        transport.reply("/lookup", results: [
+            listed("Other", page: "https://music.apple.com/us/album/other/2?uo=4"), listed("Album"),
+        ])
+        let page = try await client.page(for: track)
+        XCTAssertEqual(page?.absoluteString, "music://music.apple.com/us/album/a/1")
+    }
+
+    func testAlbumPageIsOpenedOnlyAtAppleMusic() async throws {
+        replyWithArtists([("Artist", 7)])
+        transport.reply("/lookup", results: [listed("Album", page: "https://example.com/us/album/a/1")])
+        let page = try await client.page(for: track)
+        XCTAssertNil(page)
     }
 }

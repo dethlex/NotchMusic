@@ -748,16 +748,24 @@ final class MusicControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.artwork?.size.width, 30)
     }
 
-    func testStreamedTrackFallsBackToMusicsPictureWhenTheCatalogueHasNone() async throws {
+    func testStreamedTrackShowsNoPictureWhenTheCatalogueHasNone() async throws {
         await playStreamed(track(), music: TestImages.png(side: 40), catalogue: nil)
         try await Task.sleep(for: .milliseconds(250))
-        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+        XCTAssertNil(controller.state.artwork)
         XCTAssertEqual(catalog.requests.count, 1)
     }
 
-    func testStreamedTrackFallsBackToMusicsPictureWhenTheCatalogueFails() async throws {
+    func testStreamedTrackShowsNoPictureWhenTheCatalogueFails() async throws {
         catalog.failure = URLError(.notConnectedToInternet)
         await playStreamed(track(), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(controller.state.artwork)
+    }
+
+    /// The catalogue cannot be asked about a radio station, so Music's picture is all there is.
+    func testStreamWithoutAnAlbumShowsMusicsPicture() async throws {
+        let station = TrackInfo(title: "Station", artist: "", album: "", duration: 0)
+        await playStreamed(station, music: TestImages.png(side: 40), catalogue: nil)
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(controller.state.artwork?.size.width, 40)
     }
@@ -796,7 +804,7 @@ final class MusicControllerTests: XCTestCase {
         await playStreamed(track(), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(catalog.requests.isEmpty)
-        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+        XCTAssertNil(controller.state.artwork)
 
         await controller.setCatalogSuspended(false)?.value
         XCTAssertEqual(controller.state.artwork?.size.width, 30)
