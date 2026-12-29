@@ -12,10 +12,12 @@ final class NotchViewModel: ObservableObject {
     let player: PlayerState
     let controller: MusicController
     let lyrics: LyricsStore
+    let announcer: TrackAnnouncer
 
-    init(controller: MusicController, lyrics: LyricsStore) {
+    init(controller: MusicController, lyrics: LyricsStore, announcer: TrackAnnouncer) {
         self.controller = controller
         self.player = controller.state
         self.lyrics = lyrics
+        self.announcer = announcer
     }
 }

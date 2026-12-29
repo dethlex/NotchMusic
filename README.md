@@ -8,15 +8,19 @@ playback buttons, favorites, and lyrics that follow the music.
 ## Features
 
 - **Collapsed**, the notch grows slightly wider: a small artwork on the left,
-  equalizer bars on the right. On pause the bars rest at the bottom; when
-  playback is stopped or Music is closed, nothing is shown.
+  equalizer bars on the right, tinted with the colour of the artwork. On pause
+  the bars rest at the bottom; when playback is stopped or Music is closed,
+  nothing is shown.
+- **When a new track starts**, a strip slides out under the notch for three
+  seconds with the title and the artist.
 - **Hover over the notch** and the panel expands: artwork, title, artist and
   album, a progress bar you can scrub, and previous, play/pause and next
-  buttons.
+  buttons. Click the artwork or the title to bring Music to the front.
 - **A favorite star** to the right of the buttons: outlined when the track is
   not a favorite, filled when it is.
 - **Lyrics** under the buttons: the previous, current and next line.
-- **A menu under the gear**: Show Lyrics, Launch at Login, Quit.
+- **A menu under the gear**: Show Lyrics, Announce Track Changes, Launch at
+  Login, Quit.
 
 The app has no Dock icon and no menu bar icon. To quit, use the gear in the
 expanded panel.

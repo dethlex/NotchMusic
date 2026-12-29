@@ -14,13 +14,21 @@ final class EqualizerBarsView: NSView {
         didSet { if isAnimating != oldValue { updateAnimations() } }
     }
 
+    var tint: NSColor = .white {
+        didSet { bars.forEach { $0.backgroundColor = Self.barColor(tint) } }
+    }
+
+    private static func barColor(_ tint: NSColor) -> CGColor {
+        tint.withAlphaComponent(0.9).cgColor
+    }
+
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         layer = CALayer()
         wantsLayer = true
         bars = Self.durations.indices.map { index in
             let bar = CALayer()
-            bar.backgroundColor = NSColor.white.withAlphaComponent(0.9).cgColor
+            bar.backgroundColor = Self.barColor(.white)
             bar.cornerRadius = 1.5
             bar.anchorPoint = CGPoint(x: 0.5, y: 0)
             bar.bounds = CGRect(x: 0, y: 0, width: 3, height: Self.size.height)

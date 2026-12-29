@@ -17,6 +17,24 @@ final class EqualizerBarsViewTests: XCTestCase {
         }
     }
 
+    func testBarsAreWhiteByDefault() {
+        let view = EqualizerBarsView()
+        for bar in view.bars {
+            XCTAssertEqual(bar.backgroundColor, NSColor.white.withAlphaComponent(0.9).cgColor)
+        }
+    }
+
+    func testBarsTakeTheTint() {
+        let view = EqualizerBarsView()
+        let tint = NSColor(srgbRed: 1, green: 0.4, blue: 0.2, alpha: 1)
+        view.tint = tint
+        for bar in view.bars {
+            XCTAssertEqual(bar.backgroundColor, tint.withAlphaComponent(0.9).cgColor)
+        }
+        view.tint = .white
+        XCTAssertEqual(view.bars.first?.backgroundColor, NSColor.white.withAlphaComponent(0.9).cgColor)
+    }
+
     func testBarsBounceWhilePlaying() {
         let view = EqualizerBarsView()
         view.isAnimating = true

@@ -15,6 +15,8 @@ struct NotchGeometry: Equatable {
     static let expandedContentHeight: CGFloat = 110
     /// Extra height for the three lyric lines under the controls.
     static let lyricsHeight: CGFloat = 58
+    /// Height of the strip under the notch that names a track when it starts.
+    static let announcementHeight: CGFloat = 22
 
     let notchRect: CGRect
     var showsLyrics = false
@@ -40,12 +42,20 @@ struct NotchGeometry: Equatable {
         return CGRect(x: notchRect.midX - width / 2, y: notchRect.maxY - height, width: width, height: height)
     }
 
-    func activationRect(earsVisible: Bool) -> CGRect {
-        earsVisible ? collapsedRect : notchRect
+    var announcementRect: CGRect {
+        var rect = collapsedRect
+        rect.origin.y -= Self.announcementHeight
+        rect.size.height += Self.announcementHeight
+        return rect
     }
 
-    func shouldExpand(cursor: CGPoint, earsVisible: Bool) -> Bool {
-        Self.contains(activationRect(earsVisible: earsVisible), cursor)
+    func activationRect(earsVisible: Bool, isAnnouncing: Bool = false) -> CGRect {
+        guard earsVisible else { return notchRect }
+        return isAnnouncing ? announcementRect : collapsedRect
+    }
+
+    func shouldExpand(cursor: CGPoint, earsVisible: Bool, isAnnouncing: Bool = false) -> Bool {
+        Self.contains(activationRect(earsVisible: earsVisible, isAnnouncing: isAnnouncing), cursor)
     }
 
     func shouldStayExpanded(cursor: CGPoint) -> Bool {

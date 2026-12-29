@@ -77,4 +77,19 @@ final class NotchGeometryTests: XCTestCase {
         XCTAssertFalse(geometry.shouldStayExpanded(cursor: CGPoint(x: 700, y: 970)))
         XCTAssertFalse(geometry.shouldStayExpanded(cursor: CGPoint(x: 1100, y: 1000)))
     }
+
+    func testAnnouncementRectReachesBelowTheEars() throws {
+        XCTAssertEqual(try geometry().announcementRect, CGRect(x: 728, y: 1063, width: 272, height: 54))
+    }
+
+    func testPointerOnTheAnnouncementExpands() throws {
+        let onTheStrip = CGPoint(x: 800, y: 1070)
+        XCTAssertTrue(try geometry().shouldExpand(cursor: onTheStrip, earsVisible: true, isAnnouncing: true))
+        XCTAssertFalse(try geometry().shouldExpand(cursor: onTheStrip, earsVisible: true, isAnnouncing: false))
+    }
+
+    func testAnnouncementDoesNotWidenTheNotchWithoutEars() throws {
+        let geometry = try geometry()
+        XCTAssertEqual(geometry.activationRect(earsVisible: false, isAnnouncing: true), geometry.notchRect)
+    }
 }

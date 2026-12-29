@@ -37,7 +37,7 @@ final class NotchWindowController {
 
     init(model: NotchViewModel) {
         self.model = model
-        settingsMenu = SettingsMenu(lyrics: model.lyrics)
+        settingsMenu = SettingsMenu(lyrics: model.lyrics, announcer: model.announcer)
     }
 
     func start() {
@@ -155,7 +155,9 @@ final class NotchWindowController {
         panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
 
-        let hosting = FirstMouseHostingView(rootView: NotchView(model: model, player: model.player, lyrics: model.lyrics))
+        let hosting = FirstMouseHostingView(rootView: NotchView(
+            model: model, player: model.player, lyrics: model.lyrics, announcer: model.announcer
+        ))
         hosting.sizingOptions = []
         panel.contentView = hosting
         return panel
@@ -186,7 +188,10 @@ final class NotchWindowController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Self.collapseDelay, execute: work)
             }
         } else if !buttonDown,
-                  geometry.shouldExpand(cursor: cursor, earsVisible: model.player.status.showsEars) {
+                  geometry.shouldExpand(
+                      cursor: cursor, earsVisible: model.player.status.showsEars,
+                      isAnnouncing: model.announcer.track != nil
+                  ) {
             setExpanded(true)
         }
     }
@@ -233,6 +238,12 @@ final class NotchWindowController {
         debugStatusSink = model.player.$status.sink { [log] status in
             log.info("status shown: \(String(describing: status), privacy: .public)")
         }
+        notify_register_dispatch("local.notchmusic.debug.announce", &token, .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let track = self.model.player.track else { return }
+                self.model.announcer.announce(track)
+            }
+        }
         notify_register_dispatch("local.notchmusic.debug.snapshot", &token, .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.writeDebugSnapshot() }
         }
@@ -263,6 +274,7 @@ final class NotchWindowController {
         model.isExpanded = expanded
         log.info("expanded: \(expanded, privacy: .public)")
         panel?.ignoresMouseEvents = !expanded
+        model.announcer.isPanelExpanded = expanded
         model.controller.setExpanded(expanded)
     }
 }
