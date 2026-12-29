@@ -47,7 +47,7 @@ struct NotchView: View {
                 ArtworkView(image: player.artwork, size: 22)
                     .frame(width: NotchGeometry.earWidth)
                 Spacer()
-                EqualizerBars(isAnimating: player.status == .playing, tint: player.tint)
+                EqualizerBars(isAnimating: player.status == .playing, tint: player.tint, equalizer: model.equalizer)
                     .frame(width: NotchGeometry.earWidth)
             }
             .frame(height: model.notchSize.height)
@@ -258,9 +258,12 @@ private struct ArtworkView: View {
 private struct EqualizerBars: NSViewRepresentable {
     let isAnimating: Bool
     let tint: NSColor?
+    let equalizer: LiveEqualizer
 
     func makeNSView(context: Context) -> EqualizerBarsView {
         let view = EqualizerBarsView()
+        // Straight to the layers: the heights change too often to go through SwiftUI.
+        equalizer.sink = { [weak view] in view?.levels = $0 }
         updateNSView(view, context: context)
         return view
     }

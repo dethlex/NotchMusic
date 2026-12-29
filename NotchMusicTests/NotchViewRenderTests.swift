@@ -41,7 +41,10 @@ final class NotchViewRenderTests: XCTestCase {
         let announcer = TrackAnnouncer(defaults: defaults, duration: .seconds(60))
         if announcing, let track = controller.state.track { announcer.announce(track) }
         defer { announcer.dismiss() }
-        let model = NotchViewModel(controller: controller, lyrics: store, announcer: announcer)
+        let model = NotchViewModel(
+            controller: controller, lyrics: store, announcer: announcer,
+            equalizer: LiveEqualizer(defaults: defaults, makeTap: nil)
+        )
         model.isExpanded = expanded
         model.notchSize = CGSize(width: 185, height: 32)
         model.expandedSize = CGSize(width: 380, height: height)

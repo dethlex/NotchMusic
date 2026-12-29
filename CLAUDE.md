@@ -9,6 +9,7 @@ NotchMusic is a macOS app with no Dock icon and no status item that controls App
 - **Everything is in English**: interface strings, code comments, commit messages, pull requests, README and any other documentation. There is no localization. `EnglishInterfaceTests` fails if Cyrillic appears in the app sources or in the automation prompt.
 - **Every finished feature branch ends in a release.** The flow is: feature branch → pull request → squash merge into `main` → `scripts/release.sh`. Nothing is committed to `main` directly.
 - The app never launches Music on its own. Every AppleScript in `MusicScripts` is guarded by `if application "Music" is running`; the only way Music gets started is the "Open Music" button.
+- The app listens to Music's audio only when the owner has turned on Live Equalizer, and only while music plays on a screen with a notch. The samples become four bar heights in memory; never store, log or send them. Without the setting there is no audio access, no permission prompt and no recording indicator.
 - The only network traffic is the lyrics lookup at lrclib.net (title, artist, album, duration) and the artwork lookup at itunes.apple.com (artist and album; if the album is not found, artist and title; then the picture from `*.mzstatic.com`), both with `User-Agent: NotchMusic/1.0`. Do not add other requests or identifying data.
 - `docs/superpowers/` holds local design notes and plans and is gitignored.
 
@@ -54,13 +55,15 @@ Do not move the user's pointer or capture the screen. Use these instead:
 
 - Render tests (`NotchViewRenderTests`) write every panel state to `build/render/*.png`. `showcase.png` is the README picture; copy it to `docs/screenshot.png` when the panel's look changes.
 - A Debug build listens for Darwin notifications: `notifyutil -p local.notchmusic.debug.pin` (hold the panel open; again to release), `.debug.snapshot` (writes the real panel to `~/Library/Caches/local.notchmusic.app/snapshot.png`), `.debug.announce` (names the current track under the notch, as a track change does), `.debug.toggle` (play/pause) and `.debug.favorite`. The last two act on the real Music app, so leave playback and favorites as you found them.
-- Logs: `/usr/bin/log show --last 30s --info --predicate 'process == "NotchMusic" AND subsystem == "local.notchmusic.app"'` (categories `notch`, `music`, `lyrics`).
+- Logs: `/usr/bin/log show --last 30s --info --predicate 'process == "NotchMusic" AND subsystem == "local.notchmusic.app"'` (categories `notch`, `music`, `lyrics`, `audio`).
+
+The live equalizer has no debug hook: turn it on with `defaults write local.notchmusic.app liveEqualizer -bool true` before launching, watch the `audio` log category and take a `.debug.snapshot` (tall bars in it mean live heights; the idle animation never shows in a snapshot), then put the setting back.
 
 Only one instance should run at a time: stop the installed one before launching a Debug build, and start it again afterwards.
 
 ## Architecture
 
-`AppDelegate` (in `NotchMusicApp.swift`) wires three objects and does nothing else: `MusicController`, `LyricsStore` and `NotchWindowController`. Unit tests are hosted by the app, so it skips this wiring when it runs under XCTest.
+`AppDelegate` (in `NotchMusicApp.swift`) wires the objects and does nothing else: `MusicController`, `LyricsStore`, `TrackAnnouncer`, `LiveEqualizer` and `NotchWindowController`. Unit tests are hosted by the app, so it skips this wiring when it runs under XCTest.
 
 **Music layer (`Music/`, `Model/`).** `MusicController` is the single writer of `PlayerState`, the `ObservableObject` the views read. It talks to Music only through the `MusicBridge` protocol; the real implementation, `AppleScriptMusicBridge`, runs `NSAppleScript` on one dedicated `SerialThread`, and tests substitute a fake. State arrives two ways:
 
@@ -73,6 +76,8 @@ Artwork has two sources: Music (`MusicScripts.artwork`, which also says whether 
 
 `PlayerState.tint` is the accent colour of the artwork (`ArtworkTint`), used by the equalizer bars. It is set whenever a picture is shown and deliberately outlives it while the next track's picture loads; the controller clears it only when there is no track or the track turns out to have no picture.
 
+**Live equalizer (`Audio/`, `Model/Spectrum*.swift`).** Off by default. `LiveEqualizer` owns the setting and runs an `AudioTap` only while it is on, Music is playing and a notch screen is present (`hasNotch`, set by the window controller). `MusicAudioTap` is the real tap: a Core Audio process tap on Music (macOS 14.2+, "System Audio Recording" permission, purple indicator while it runs) with all setup on its own queue, because building it can take seconds; it is rebuilt when the output device changes. Samples go to a `SpectrumMeter` (one per tap run, so a late callback of a stopped tap cannot reach the next run), which wraps the pure `SpectrumAnalyzer`: a 1024-point FFT, four bands, each shown against its own recent peak. A 30 Hz timer hands the heights straight to `EqualizerBarsView.levels`, bypassing SwiftUI. `nil` means "nothing live": before the first non-silent buffer (a denied permission is just silence) and after a stop; the bars then run `EqualizerPattern`, the fixed pseudo-random keyframe loops of the idle animation.
+
 **Lyrics (`Lyrics/`, `Model/SyncedLyrics.swift`).** `LyricsStore` follows the current track in `PlayerState` and asks a `LyricsProvider` (`LRCLIBClient`: exact `/api/get`, then `/api/search` filtered by name and a 2 s duration tolerance). Results, including "no lyrics", are cached in memory. Its `showsLyrics` flag decides the panel height and is kept steady while the next track's lyrics load, so the panel does not jump. `SyncedLyrics` parses LRC and yields the previous/current/next window for a position.
 
 **Notch UI (`Notch/`).** `NotchWindowController` owns a borderless, non-activating `NSPanel` above the menu bar on the built-in display only. Collapsed, the panel ignores mouse events so clicks reach the menu bar; hover is detected with global and local `NSEvent` monitors, not by the window. `NotchGeometry` is the pure, tested source of every rectangle (collapsed, expanded, with and without lyrics). `NotchView` is SwiftUI driven by `NotchViewModel`, `PlayerState`, `LyricsStore` and `TrackAnnouncer`; `SettingsMenu` is the `NSMenu` behind the gear.
@@ -83,6 +88,6 @@ Everything drawn at the height of the notch itself is hidden behind the hardware
 
 - The app icon is drawn by code: edit `scripts/make-icon.swift` and run `swift scripts/make-icon.swift` to regenerate `NotchMusic/Assets.xcassets/AppIcon.appiconset`. Do not edit the PNGs by hand.
 - The project uses synchronized folder groups: a new file under `NotchMusic/` or `NotchMusicTests/` is picked up without editing `project.pbxproj`.
-- Info.plist is generated from `INFOPLIST_KEY_*` build settings (the automation prompt text is there, in both configurations).
+- Info.plist is generated from `INFOPLIST_KEY_*` build settings (the automation prompt text is there, in both configurations) and merged with `NotchMusic-Info.plist`, which holds the one key Xcode has no build setting for, `NSAudioCaptureUsageDescription`. That file sits outside `NotchMusic/` on purpose: inside the synchronized folder it would be copied into the bundle's resources.
 - Signing is manual with the owner's Apple Development team so that the permission to control Music survives rebuilds; sandbox and hardened runtime are off. Swift language mode 5, deployment target macOS 14.
 - Tests inject short intervals (`favoriteSettleInterval`, `requestDelay`, `durationGrace`) instead of sleeping; keep new timing code injectable the same way.

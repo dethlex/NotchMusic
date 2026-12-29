@@ -5,13 +5,21 @@ import AppKit
 final class EqualizerBarsView: NSView {
     static let size = CGSize(width: 18, height: 14)
     static let animationKey = "bounce"
-    private static let durations: [CFTimeInterval] = [0.45, 0.6, 0.5, 0.7]
     private static let restingScale: CGFloat = 3 / size.height
+    /// How much of its height a live bar keeps from one update to the next while the sound drops.
+    private static let liveFall: CGFloat = 0.75
+    private static let liveStep: CFTimeInterval = 0.06
 
     private(set) var bars: [CALayer] = []
+    private var liveHeights: [CGFloat]
 
     var isAnimating = false {
-        didSet { if isAnimating != oldValue { updateAnimations() } }
+        didSet { if isAnimating != oldValue { refresh() } }
+    }
+
+    /// Heights from the real sound, one per bar in 0...1; `nil` leaves the bars to their own pattern.
+    var levels: [Float]? {
+        didSet { if levels != oldValue { refresh() } }
     }
 
     var tint: NSColor = .white {
@@ -23,10 +31,11 @@ final class EqualizerBarsView: NSView {
     }
 
     init() {
+        liveHeights = [CGFloat](repeating: 0, count: EqualizerPattern.barCount)
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         layer = CALayer()
         wantsLayer = true
-        bars = Self.durations.indices.map { index in
+        bars = (0..<EqualizerPattern.barCount).map { index in
             let bar = CALayer()
             bar.backgroundColor = Self.barColor(.white)
             bar.cornerRadius = 1.5
@@ -46,20 +55,52 @@ final class EqualizerBarsView: NSView {
 
     override var intrinsicContentSize: NSSize { Self.size }
 
-    private func updateAnimations() {
-        for (bar, duration) in zip(bars, Self.durations) {
-            guard isAnimating else {
-                bar.removeAnimation(forKey: Self.animationKey)
-                continue
-            }
-            let bounce = CABasicAnimation(keyPath: "transform.scale.y")
-            bounce.fromValue = 0.3
-            bounce.toValue = 1.0
-            bounce.duration = duration
-            bounce.autoreverses = true
+    private func refresh() {
+        if isAnimating, let levels {
+            follow(levels)
+        } else {
+            rest()
+            if isAnimating { runPattern() }
+        }
+    }
+
+    private func follow(_ levels: [Float]) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(Self.liveStep)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+        for (index, bar) in bars.enumerated() {
+            let level = index < levels.count ? CGFloat(min(1, max(0, levels[index]))) : 0
+            liveHeights[index] = max(level, liveHeights[index] * Self.liveFall)
+            bar.removeAnimation(forKey: Self.animationKey)
+            bar.transform = CATransform3DMakeScale(1, Self.scale(for: liveHeights[index]), 1)
+        }
+        CATransaction.commit()
+    }
+
+    private static func scale(for height: CGFloat) -> CGFloat {
+        restingScale + height * (1 - restingScale)
+    }
+
+    private func rest() {
+        for (index, bar) in bars.enumerated() {
+            liveHeights[index] = 0
+            bar.removeAnimation(forKey: Self.animationKey)
+            bar.transform = CATransform3DMakeScale(1, Self.restingScale, 1)
+        }
+    }
+
+    private func runPattern() {
+        for (index, bar) in bars.enumerated() {
+            let loop = EqualizerPattern.loop(bar: index)
+            let bounce = CAKeyframeAnimation(keyPath: "transform.scale.y")
+            bounce.values = loop.values
+            bounce.keyTimes = loop.keyTimes.map { NSNumber(value: $0) }
+            bounce.timingFunctions = Array(
+                repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: loop.values.count - 1
+            )
+            bounce.duration = loop.duration
             bounce.repeatCount = .infinity
             bounce.isRemovedOnCompletion = false
-            bounce.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             bar.add(bounce, forKey: Self.animationKey)
         }
     }

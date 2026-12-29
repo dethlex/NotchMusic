@@ -37,7 +37,7 @@ final class NotchWindowController {
 
     init(model: NotchViewModel) {
         self.model = model
-        settingsMenu = SettingsMenu(lyrics: model.lyrics, announcer: model.announcer)
+        settingsMenu = SettingsMenu(lyrics: model.lyrics, announcer: model.announcer, equalizer: model.equalizer)
     }
 
     func start() {
@@ -110,6 +110,7 @@ final class NotchWindowController {
             log.info("no screen with a notch, panel hidden")
             model.lyrics.setSuspended(true)
             model.controller.setCatalogSuspended(true)
+            model.equalizer.hasNotch = false
             setExpanded(false)
             panel?.orderOut(nil)
             return
@@ -118,6 +119,7 @@ final class NotchWindowController {
         self.geometry = geometry
         model.lyrics.setSuspended(false)
         model.controller.setCatalogSuspended(false)
+        model.equalizer.hasNotch = true
         model.notchSize = geometry.notchRect.size
         model.expandedSize = geometry.expandedRect.size
 
