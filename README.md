@@ -57,11 +57,14 @@ Two things, and nothing else:
 - **Lyrics** come from [LRCLIB](https://lrclib.net), an open service. When the
   track changes, the app sends the title, artist, album and duration. With Show
   Lyrics unchecked, this request is not sent.
-- **Artwork** normally comes from Music itself. For some streamed tracks Music
-  hands out no picture, or the picture of an album played earlier; only then
-  the app asks Apple's public catalogue search (`itunes.apple.com`) with the
-  artist and album, once per album, and downloads the picture from Apple's
-  image servers (`mzstatic.com`).
+- **Artwork** of tracks in your library comes from Music itself. For tracks
+  streamed from Apple Music, Music often hands out no picture, or the picture
+  of an album played earlier, so for them the app asks Apple's public catalogue
+  search (`itunes.apple.com`) with the artist and album, once per album, and
+  downloads the picture from Apple's image servers (`mzstatic.com`). If that
+  search does not return the album, one more is made with the artist and the
+  track title. Music's own picture is used when the catalogue has none, and
+  the catalogue is asked for a library track only when Music has no picture.
 
 No account, key or identifier is involved in either, and nothing is kept on
 disk.

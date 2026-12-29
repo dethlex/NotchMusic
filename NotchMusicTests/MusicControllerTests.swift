@@ -8,6 +8,7 @@ private final class FakeMusicBridge: MusicBridge {
     var artwork: Data? = TestImages.png(side: 8)
     /// Replies for successive fetchArtwork calls; falls back to `artwork` when empty.
     var artworkQueue: [Data?] = []
+    var streamed = false
     var onFetchLive: (() async -> Void)?
     var onFetchArtwork: (() async -> Void)?
     private(set) var calls: [String] = []
@@ -20,12 +21,12 @@ private final class FakeMusicBridge: MusicBridge {
         return try live.get()
     }
 
-    func fetchArtwork() async throws -> Data? {
+    func fetchArtwork() async throws -> MusicArtwork {
         calls.append("fetchArtwork")
         let hook = onFetchArtwork
         onFetchArtwork = nil
         await hook?()
-        return artworkQueue.isEmpty ? artwork : artworkQueue.removeFirst()
+        return MusicArtwork(data: artworkQueue.isEmpty ? artwork : artworkQueue.removeFirst(), isStreamed: streamed)
     }
 
     var onCommand: (() async -> Void)?
@@ -596,6 +597,91 @@ final class MusicControllerTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(catalog.requests.isEmpty)
         XCTAssertNil(controller.state.artwork)
+
+        await controller.setCatalogSuspended(false)?.value
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+    }
+
+    // MARK: - Streamed tracks: Music's own picture may belong to an album played before
+
+    private func playStreamed(_ track: TrackInfo, music: Data?, catalogue: Data?) async {
+        bridge.streamed = true
+        bridge.artwork = music
+        catalog.artwork = catalogue
+        setLive(.playing, track)
+        await controller.refresh()
+    }
+
+    func testStreamedTrackShowsTheCataloguePictureNotMusics() async throws {
+        await playStreamed(track(), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+        XCTAssertEqual(catalog.requests, [track()])
+        XCTAssertEqual(bridge.count("fetchArtwork"), 1)
+    }
+
+    func testStreamedTrackShowsNothingUntilTheCatalogueAnswers() async throws {
+        var shownMeanwhile: NSImage?
+        catalog.onRequest = { [unowned self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            shownMeanwhile = self.controller.state.artwork
+        }
+        await playStreamed(track(), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
+        XCTAssertNil(controller.state.artwork)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(shownMeanwhile)
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+    }
+
+    func testStreamedTrackFallsBackToMusicsPictureWhenTheCatalogueHasNone() async throws {
+        await playStreamed(track(), music: TestImages.png(side: 40), catalogue: nil)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+        XCTAssertEqual(catalog.requests.count, 1)
+    }
+
+    func testStreamedTrackFallsBackToMusicsPictureWhenTheCatalogueFails() async throws {
+        catalog.failure = URLError(.notConnectedToInternet)
+        await playStreamed(track(), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 40)
+    }
+
+    func testStreamedTracksOfOneAlbumAskTheCatalogueOnce() async throws {
+        await playStreamed(track("One"), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
+        try await Task.sleep(for: .milliseconds(250))
+        setLive(.playing, track("Two"))
+        await controller.refresh()
+        XCTAssertEqual(controller.state.artwork?.size.width, 30)
+        XCTAssertEqual(catalog.requests, [track("One")])
+    }
+
+    func testStreamedTrackWithoutAnyPictureKeepsAskingMusic() async throws {
+        await playStreamed(track(), music: nil, catalogue: nil)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(controller.state.artwork)
+        XCTAssertEqual(bridge.count("fetchArtwork"), 3)
+        XCTAssertEqual(catalog.requests.count, 1)
+    }
+
+    func testCataloguePictureOfAnEarlierStreamedTrackIsNotShown() async throws {
+        catalog.onRequest = { [unowned self] in
+            self.bridge.streamed = false
+            self.bridge.artwork = TestImages.png(side: 8)
+            self.setLive(.playing, self.track(album: "EP"))
+            await self.controller.refresh()
+        }
+        await playStreamed(track(), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(controller.state.artwork?.size.width, 8)
+    }
+
+    func testStreamedTrackGetsTheCataloguePictureOnceItIsNoLongerSuspended() async throws {
+        controller.setCatalogSuspended(true)
+        await playStreamed(track(), music: TestImages.png(side: 40), catalogue: TestImages.png(side: 30))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(catalog.requests.isEmpty)
+        XCTAssertEqual(controller.state.artwork?.size.width, 40)
 
         await controller.setCatalogSuspended(false)?.value
         XCTAssertEqual(controller.state.artwork?.size.width, 30)

@@ -10,13 +10,8 @@ final class AppleScriptMusicBridge: MusicBridge, @unchecked Sendable {
         try await run(MusicScripts.live, LiveReply.parse)
     }
 
-    func fetchArtwork() async throws -> Data? {
-        try await run(MusicScripts.artwork) { result in
-            // `missing value` comes back as a type descriptor, not as data.
-            guard result.descriptorType != typeType else { return nil }
-            let data = result.data
-            return data.isEmpty ? nil : data
-        }
+    func fetchArtwork() async throws -> MusicArtwork {
+        try await run(MusicScripts.artwork, ArtworkReply.parse)
     }
 
     func playPause() async throws { try await command("playpause") }

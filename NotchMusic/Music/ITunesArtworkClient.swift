@@ -35,34 +35,55 @@ struct ITunesArtworkClient: ArtworkProvider {
 
     func artwork(for track: TrackInfo) async throws -> Data? {
         guard let search = Self.searchRequest(for: track) else { return nil }
+        var picture = try await bestPicture(search, for: track)
+        if picture == nil, let songs = Self.songSearchRequest(for: track) {
+            picture = try await bestPicture(songs, for: track)
+        }
+        guard let picture else { return nil }
+        let data = try await send(Self.request(picture))
+        return data.isEmpty ? nil : data
+    }
+
+    /// Album and song records both name the artist, the album and its picture.
+    private func bestPicture(_ search: URLRequest, for track: TrackInfo) async throws -> URL? {
         let found = try JSONDecoder().decode(Reply.self, from: try await send(search)).results
         let wanted = LooseName.letters(track.album)
-        let best = found
+        return found
             .compactMap { record -> (extra: Int, picture: URL)? in
                 guard let artist = record.artistName, LooseName.matches(artist, track.artist),
                       let album = record.collectionName, LooseName.matches(album, track.album),
                       let picture = record.artworkUrl100.flatMap(Self.pictureURL) else { return nil }
                 return (abs(LooseName.letters(album).count - wanted.count), picture)
             }
-            .min { $0.extra < $1.extra }
-        guard let best else { return nil }
-        let data = try await send(Self.request(best.picture))
-        return data.isEmpty ? nil : data
+            .min { $0.extra < $1.extra }?
+            .picture
     }
 
     static func searchRequest(for track: TrackInfo) -> URLRequest? {
         let artist = track.artist.trimmingCharacters(in: .whitespaces)
         let album = track.album.trimmingCharacters(in: .whitespaces)
         guard !artist.isEmpty, !album.isEmpty else { return nil }
+        return searchRequest(term: "\(artist) \(album)", entity: "album")
+    }
 
+    /// The album search does not return every album the catalogue has; its songs still name it.
+    static func songSearchRequest(for track: TrackInfo) -> URLRequest? {
+        let artist = track.artist.trimmingCharacters(in: .whitespaces)
+        let title = track.title.trimmingCharacters(in: .whitespaces)
+        guard !artist.isEmpty, !title.isEmpty,
+              !track.album.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return searchRequest(term: "\(artist) \(title)", entity: "song")
+    }
+
+    private static func searchRequest(term: String, entity: String) -> URLRequest? {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "itunes.apple.com"
         components.path = "/search"
         components.queryItems = [
-            URLQueryItem(name: "term", value: "\(artist) \(album)"),
+            URLQueryItem(name: "term", value: term),
             URLQueryItem(name: "media", value: "music"),
-            URLQueryItem(name: "entity", value: "album"),
+            URLQueryItem(name: "entity", value: entity),
             URLQueryItem(name: "limit", value: "10"),
         ]
         // URLComponents leaves "+" as it is, and servers read it as a space.
