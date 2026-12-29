@@ -21,6 +21,9 @@ struct ITunesArtworkClient: ArtworkProvider, SongPageProvider {
     /// The panel never shows the picture larger than this.
     static let pictureSide = 300
 
+    /// Catalogues in the order they are asked; nil is the default one, the American. Some albums are not sold there.
+    private static let countries: [String?] = [nil, "GB"]
+
     // Ephemeral: nothing about what was listened to is left in cookies or an on-disk cache.
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -39,20 +42,30 @@ struct ITunesArtworkClient: ArtworkProvider, SongPageProvider {
     }
 
     func artwork(for track: TrackInfo) async throws -> Data? {
-        guard let search = Self.searchRequest(for: track) else { return nil }
-        var picture = try await bestPicture(search, for: track)
-        if picture == nil, let songs = Self.songSearchRequest(for: track) {
-            picture = try await bestPicture(songs, for: track)
+        for country in Self.countries {
+            let searches = [
+                Self.searchRequest(for: track, country: country), Self.songSearchRequest(for: track, country: country),
+            ]
+            for search in searches.compactMap({ $0 }) {
+                guard let picture = try await bestPicture(search, for: track) else { continue }
+                let data = try await send(Self.request(picture))
+                return data.isEmpty ? nil : data
+            }
         }
-        guard let picture else { return nil }
-        let data = try await send(Self.request(picture))
-        return data.isEmpty ? nil : data
+        return nil
     }
 
     func page(for track: TrackInfo) async throws -> URL? {
-        guard var search = Self.songSearchRequest(for: track) else { return nil }
-        // Someone is waiting for the page, and one that opens much later would only get in the way.
-        search.timeoutInterval = 4
+        for country in Self.countries {
+            guard var search = Self.songSearchRequest(for: track, country: country) else { return nil }
+            // Someone is waiting for the page, and one that opens much later would only get in the way.
+            search.timeoutInterval = 4
+            if let page = try await bestPage(search, for: track) { return page }
+        }
+        return nil
+    }
+
+    private func bestPage(_ search: URLRequest, for track: TrackInfo) async throws -> URL? {
         let found = try JSONDecoder().decode(Reply.self, from: try await send(search)).results
         return found
             .compactMap { record -> (extra: Int, page: URL)? in
@@ -85,23 +98,23 @@ struct ITunesArtworkClient: ArtworkProvider, SongPageProvider {
         abs(LooseName.letters(found).count - LooseName.letters(wanted).count)
     }
 
-    static func searchRequest(for track: TrackInfo) -> URLRequest? {
+    static func searchRequest(for track: TrackInfo, country: String? = nil) -> URLRequest? {
         let artist = track.artist.trimmingCharacters(in: .whitespaces)
         let album = track.album.trimmingCharacters(in: .whitespaces)
         guard !artist.isEmpty, !album.isEmpty else { return nil }
-        return searchRequest(term: "\(artist) \(album)", entity: "album")
+        return searchRequest(term: "\(artist) \(album)", entity: "album", country: country)
     }
 
     /// The album search does not return every album the catalogue has; its songs still name it.
-    static func songSearchRequest(for track: TrackInfo) -> URLRequest? {
+    static func songSearchRequest(for track: TrackInfo, country: String? = nil) -> URLRequest? {
         let artist = track.artist.trimmingCharacters(in: .whitespaces)
         let title = track.title.trimmingCharacters(in: .whitespaces)
         guard !artist.isEmpty, !title.isEmpty,
               !track.album.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        return searchRequest(term: "\(artist) \(title)", entity: "song")
+        return searchRequest(term: "\(artist) \(title)", entity: "song", country: country)
     }
 
-    private static func searchRequest(term: String, entity: String) -> URLRequest? {
+    private static func searchRequest(term: String, entity: String, country: String?) -> URLRequest? {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "itunes.apple.com"
@@ -111,7 +124,7 @@ struct ITunesArtworkClient: ArtworkProvider, SongPageProvider {
             URLQueryItem(name: "media", value: "music"),
             URLQueryItem(name: "entity", value: entity),
             URLQueryItem(name: "limit", value: "10"),
-        ]
+        ] + (country.map { [URLQueryItem(name: "country", value: $0)] } ?? [])
         // URLComponents leaves "+" as it is, and servers read it as a space.
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url.map(request)
