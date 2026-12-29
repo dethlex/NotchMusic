@@ -4,7 +4,7 @@ import XCTest
 
 private struct SilentBridge: MusicBridge {
     func fetchLive() async throws -> LiveSnapshot { throw MusicBridgeError.notRunning }
-    func fetchArtwork() async throws -> Data? { nil }
+    func fetchArtwork() async throws -> MusicArtwork { MusicArtwork() }
     func playPause() async throws {}
     func nextTrack() async throws {}
     func backTrack() async throws {}

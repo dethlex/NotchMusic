@@ -56,7 +56,9 @@ enum MusicScripts {
         try
             with timeout of 5 seconds
                 tell application "Music"
-                    if (count of artworks of current track) > 0 then return raw data of artwork 1 of current track
+                    set streamed to ((class of current track is URL track) as text)
+                    if (count of artworks of current track) > 0 then return {streamed, raw data of artwork 1 of current track}
+                    return {streamed}
                 end tell
             end timeout
         end try

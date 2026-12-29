@@ -142,7 +142,7 @@ final class MusicController {
         isCatalogSuspended = suspended
         guard !suspended, let track = catalogWaiting else { return nil }
         catalogWaiting = nil
-        guard track.isSameTrack(as: artworkTrack), state.artwork == nil else { return nil }
+        guard track.isSameTrack(as: artworkTrack) else { return nil }
         return Task { await loadCatalogArtwork(for: track) }
     }
 
@@ -316,7 +316,8 @@ final class MusicController {
     private static let artworkAttempts = 3
 
     private func loadArtwork(for track: TrackInfo, attempt: Int) async {
-        var data = try? await bridge.fetchArtwork()
+        let reply = try? await bridge.fetchArtwork()
+        var data = reply?.data
         // Another track may have started while Music was answering.
         guard track.isSameTrack(as: artworkTrack) else { return }
         if let fetched = data {
@@ -327,14 +328,30 @@ final class MusicController {
                 lastArtwork = (fetched, track)
             }
         }
-        state.artwork = data.flatMap { ArtworkThumbnail.make(from: $0, maxPixel: 256) }
-        log.info("artwork: \(data?.count ?? 0, privacy: .public) bytes, attempt \(attempt, privacy: .public)")
+        let own = data.flatMap { ArtworkThumbnail.make(from: $0, maxPixel: 256) }
+        let isStreamed = reply?.isStreamed == true
+        log.info("""
+            artwork: \(data?.count ?? 0, privacy: .public) bytes, attempt \(attempt, privacy: .public)\
+            \(isStreamed ? ", streamed" : "", privacy: .public)
+            """)
 
-        guard state.artwork == nil else { return }
-        if let known = catalogAnswers[AlbumKey(track)], let image = known {
-            state.artwork = image
+        // Music's picture of a streamed track may be the one of an album played before, even one it
+        // never handed out, so nothing tells it apart: the catalogue goes first, and nothing is shown meanwhile.
+        if isStreamed, attempt == 1, artworkProvider != nil, catalogAnswers[AlbumKey(track)] == nil {
+            Task { [weak self] in
+                await self?.loadCatalogArtwork(for: track)
+                guard let self, track.isSameTrack(as: self.artworkTrack), self.state.artwork == nil else { return }
+                await self.show(own, isStreamed: true, for: track, attempt: attempt)
+            }
             return
         }
+        await show(own, isStreamed: isStreamed, for: track, attempt: attempt)
+    }
+
+    private func show(_ own: NSImage?, isStreamed: Bool, for track: TrackInfo, attempt: Int) async {
+        let known = catalogAnswers[AlbumKey(track)] ?? nil
+        state.artwork = isStreamed ? known ?? own : own ?? known
+        guard state.artwork == nil else { return }
         // Right after a track change Music may not have the streamed artwork yet.
         guard attempt < Self.artworkAttempts else {
             await loadCatalogArtwork(for: track)
@@ -360,7 +377,7 @@ final class MusicController {
 
     private static let catalogAnswerLimit = 32
 
-    /// The last resort: Music gave no picture of its own for the track.
+    /// Asked once per album; its picture replaces whatever is shown for the track.
     private func loadCatalogArtwork(for track: TrackInfo) async {
         let key = AlbumKey(track)
         guard let artworkProvider, catalogAnswers[key] == nil else { return }
@@ -374,7 +391,7 @@ final class MusicController {
             if catalogAnswers.count >= Self.catalogAnswerLimit { catalogAnswers.removeAll() }
             catalogAnswers.updateValue(image, forKey: key)
             log.info("catalogue artwork: \(data?.count ?? 0, privacy: .public) bytes")
-            guard track.isSameTrack(as: artworkTrack), state.artwork == nil else { return }
+            guard track.isSameTrack(as: artworkTrack), let image else { return }
             state.artwork = image
         } catch {
             // Only the code: the full description carries the request address, artist and album included.
