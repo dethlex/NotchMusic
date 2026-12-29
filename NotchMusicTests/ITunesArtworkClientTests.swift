@@ -12,19 +12,24 @@ private final class FakeTransport: @unchecked Sendable {
         lock.withLock { replies[path] = (status, body) }
     }
 
-    /// Without `entity` the reply answers every search.
-    func reply(_ path: String, entity: String? = nil, status: Int = 200, results: [[String: Any]]) {
+    /// Without `entity` the reply answers every search; with `country`, only searches of that catalogue.
+    func reply(
+        _ path: String, entity: String? = nil, country: String? = nil, status: Int = 200, results: [[String: Any]]
+    ) {
         let json: [String: Any] = ["resultCount": results.count, "results": results]
-        reply(path + (entity.map { "?entity=" + $0 } ?? ""), status: status, body: try! JSONSerialization.data(withJSONObject: json))
+        let key = path + (entity.map { "?entity=" + $0 } ?? "") + (country.map { "@" + $0 } ?? "")
+        reply(key, status: status, body: try! JSONSerialization.data(withJSONObject: json))
     }
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let url = try XCTUnwrap(request.url)
         let reply = lock.withLock { () -> (status: Int, body: Data) in
             sent.append(request)
-            let entity = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first { $0.name == "entity" }?.value
-            return entity.flatMap { replies[url.path + "?entity=" + $0] } ?? replies[url.path] ?? (404, Data())
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let entity = query?.first { $0.name == "entity" }?.value.map { "?entity=" + $0 } ?? ""
+            let country = query?.first { $0.name == "country" }?.value.map { "@" + $0 } ?? ""
+            let keys = [entity + country, country, entity, ""].map { url.path + $0 }
+            return keys.lazy.compactMap { self.replies[$0] }.first ?? (404, Data())
         }
         let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: nil))
         return (reply.body, response)
@@ -120,7 +125,7 @@ final class ITunesArtworkClientTests: XCTestCase {
         ])
         let found = try await client.artwork(for: track)
         XCTAssertNil(found)
-        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertEqual(transport.requests.count, 4)
     }
 
     func testPictureIsTakenOnlyFromApple() async throws {
@@ -129,7 +134,7 @@ final class ITunesArtworkClientTests: XCTestCase {
             let found = try await client.artwork(for: track)
             XCTAssertNil(found, host)
         }
-        XCTAssertEqual(transport.requests.count, 6)
+        XCTAssertEqual(transport.requests.count, 12)
     }
 
     func testFailedSearchIsAnErrorNotAMissingPicture() async {
@@ -201,7 +206,7 @@ final class ITunesArtworkClientTests: XCTestCase {
         ])
         let found = try await client.artwork(for: track)
         XCTAssertNil(found)
-        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertEqual(transport.requests.count, 4)
     }
 
     func testSongsAreNotSearchedWithoutATitle() async throws {
@@ -210,7 +215,7 @@ final class ITunesArtworkClientTests: XCTestCase {
         transport.reply("/search", results: [])
         let found = try await client.artwork(for: untitled)
         XCTAssertNil(found)
-        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(try transport.requests.map { try query(of: $0)["entity"] }, ["album", "album"])
     }
 
     func testFailedSongSearchIsAnError() async {
@@ -256,7 +261,7 @@ final class ITunesArtworkClientTests: XCTestCase {
         transport.reply("/search", results: [song("Other")])
         let page = try await client.page(for: track)
         XCTAssertNil(page)
-        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(transport.requests.count, 2)
     }
 
     func testOnlySongLinksToAppleMusicAreFollowed() async throws {
@@ -268,6 +273,49 @@ final class ITunesArtworkClientTests: XCTestCase {
             let page = try await client.page(for: track)
             XCTAssertNil(page, link ?? "no link")
         }
-        XCTAssertEqual(transport.requests.count, 6)
+        XCTAssertEqual(transport.requests.count, 12)
+    }
+
+    // MARK: - British catalogue, for albums the American one does not have
+
+    func testAlbumMissingFromTheAmericanCatalogueIsFoundInTheBritishOne() async throws {
+        transport.reply("/search", results: [])
+        transport.reply("/search", entity: "album", country: "GB", results: [album("Album")])
+        transport.reply("/image/thumb/a/300x300bb.jpg", body: picture)
+
+        let found = try await client.artwork(for: track)
+        XCTAssertEqual(found, picture)
+        let searches = try transport.requests.dropLast().map { try query(of: $0) }
+        XCTAssertEqual(searches.map { $0["entity"] }, ["album", "song", "album"])
+        XCTAssertEqual(searches.map { $0["country"] }, [nil, nil, "GB"])
+        XCTAssertEqual(searches.last, [
+            "term": "Artist Album", "media": "music", "entity": "album", "limit": "10", "country": "GB",
+        ])
+    }
+
+    func testBritishCatalogueIsAlsoSearchedByTheSong() async throws {
+        transport.reply("/search", results: [])
+        transport.reply("/search", entity: "song", country: "GB", results: [album("Album")])
+        transport.reply("/image/thumb/a/300x300bb.jpg", body: picture)
+        let found = try await client.artwork(for: track)
+        XCTAssertEqual(found, picture)
+        XCTAssertEqual(transport.requests.count, 5)
+    }
+
+    func testPageMissingFromTheAmericanCatalogueIsFoundInTheBritishOne() async throws {
+        transport.reply("/search", results: [])
+        transport.reply("/search", entity: "song", country: "GB", results: [
+            song("Song", page: "https://music.apple.com/gb/album/song/1?i=2&uo=4"),
+        ])
+        let page = try await client.page(for: track)
+        XCTAssertEqual(page?.absoluteString, "music://music.apple.com/gb/album/song/1?i=2")
+        XCTAssertEqual(try transport.requests.map { try query(of: $0)["country"] }, [nil, "GB"])
+    }
+
+    func testBritishCatalogueIsNotAskedWhenTheAmericanOneFails() async {
+        transport.reply("/search", status: 503)
+        _ = try? await client.artwork(for: track)
+        _ = try? await client.page(for: track)
+        XCTAssertEqual(transport.requests.count, 2)
     }
 }

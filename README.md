@@ -71,11 +71,12 @@ Three things, and nothing else:
   search (`itunes.apple.com`) with the artist and album, once per album, and
   downloads the picture from Apple's image servers (`mzstatic.com`). If that
   search does not return the album, one more is made with the artist and the
-  track title. Music's own picture is used when the catalogue has none, and
+  track title, and if the American catalogue has neither, both are repeated in
+  the British one. Music's own picture is used when the catalogue has none, and
   the catalogue is asked for a library track only when Music has no picture.
 - **The album page** of a song: when you click the artwork or the title, the app
-  asks the same catalogue search with the artist and the track title, and Music
-  opens the page it names. A song the catalogue does not have is shown with
+  asks the same catalogue search, American and then British, with the artist and
+  the track title, and Music opens the page it names. A song the catalogue does not have is shown with
   Music's own command instead.
 
 No account, key or identifier is involved in any of them, and nothing is kept on
