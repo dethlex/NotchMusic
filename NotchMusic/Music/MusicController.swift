@@ -379,15 +379,17 @@ final class MusicController {
                 lastArtwork = (fetched, track)
             }
         }
-        let own = data.flatMap { ArtworkThumbnail.make(from: $0, maxPixel: 256) }
         let isStreamed = reply?.isStreamed == true
+        // Music's picture of a streamed track may be the one of an album played before, even one it never
+        // handed out, so nothing tells it apart. No picture is better than a wrong one; only a track the
+        // catalogue cannot be asked about, such as a radio station, keeps Music's.
+        let isInCatalog = isStreamed && artworkProvider != nil && !track.artist.isEmpty && !track.album.isEmpty
+        let own = isInCatalog ? nil : data.flatMap { ArtworkThumbnail.make(from: $0, maxPixel: 256) }
         log.info("""
             artwork: \(data?.count ?? 0, privacy: .public) bytes, attempt \(attempt, privacy: .public)\
             \(isStreamed ? ", streamed" : "", privacy: .public)
             """)
 
-        // Music's picture of a streamed track may be the one of an album played before, even one it
-        // never handed out, so nothing tells it apart: the catalogue goes first, and nothing is shown meanwhile.
         if isStreamed, attempt == 1, artworkProvider != nil, catalogAnswers[AlbumKey(track)] == nil {
             Task { [weak self] in
                 await self?.loadCatalogArtwork(for: track)
