@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// Decides when the sound of Music is listened to and hands the bar heights to the equalizer view.
+/// Decides when the sound of the shown player is listened to and hands the bar heights to the equalizer view.
 @MainActor
 final class LiveEqualizer {
     static let enabledKey = "liveEqualizer"
@@ -17,15 +17,16 @@ final class LiveEqualizer {
     }
 
     private let defaults: UserDefaults
-    private let makeTap: (() -> AudioTap)?
+    private let makeTap: ((PlayerSource) -> AudioTap)?
     private let frameInterval: TimeInterval
     private var status = PlaybackStatus.notRunning
+    private var source = PlayerSource.music
     private var tap: AudioTap?
     private var meter: SpectrumMeter?
     private var timer: Timer?
-    private var statusSink: AnyCancellable?
+    private var sinks: Set<AnyCancellable> = []
 
-    init(defaults: UserDefaults = .standard, makeTap: (() -> AudioTap)?, frameInterval: TimeInterval = 1.0 / 30) {
+    init(defaults: UserDefaults = .standard, makeTap: ((PlayerSource) -> AudioTap)?, frameInterval: TimeInterval = 1.0 / 30) {
         self.defaults = defaults
         self.makeTap = makeTap
         self.frameInterval = frameInterval
@@ -34,11 +35,22 @@ final class LiveEqualizer {
     }
 
     func follow(_ player: PlayerState) {
-        statusSink = player.$status.sink { [weak self] in self?.statusChanged($0) }
+        sinks = [
+            player.$source.sink { [weak self] in self?.sourceChanged($0) },
+            player.$status.sink { [weak self] in self?.statusChanged($0) },
+        ]
     }
 
     func statusChanged(_ status: PlaybackStatus) {
         self.status = status
+        update()
+    }
+
+    /// A tap hears one player only, so another player taking the panel needs a tap of its own.
+    func sourceChanged(_ source: PlayerSource) {
+        guard source != self.source else { return }
+        self.source = source
+        stop()
         update()
     }
 
@@ -60,20 +72,25 @@ final class LiveEqualizer {
         if shouldRun, tap == nil, let makeTap {
             // A meter per run: whatever a stopped tap still delivers goes to its own, abandoned one.
             let meter = SpectrumMeter()
-            let tap = makeTap()
+            let tap = makeTap(source)
             tap.start { samples, sampleRate in meter.feed(samples, sampleRate: sampleRate) }
             self.tap = tap
             self.meter = meter
             timer = Timer.scheduledTimer(withTimeInterval: frameInterval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
-        } else if !shouldRun, let tap {
-            tap.stop()
-            timer?.invalidate()
-            self.tap = nil
-            meter = nil
-            timer = nil
-            sink?(nil)
+        } else if !shouldRun {
+            stop()
         }
+    }
+
+    private func stop() {
+        guard let tap else { return }
+        tap.stop()
+        timer?.invalidate()
+        self.tap = nil
+        meter = nil
+        timer = nil
+        sink?(nil)
     }
 }

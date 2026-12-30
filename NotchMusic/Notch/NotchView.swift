@@ -82,9 +82,13 @@ struct NotchView: View {
         Group {
             switch player.status {
             case .notRunning:
-                message("Music is not running", button: "Open Music") { model.controller.openMusic() }
+                message(PanelText.notRunning(player.source), button: PanelText.open(player.source)) {
+                    model.controller.openPlayer()
+                }
             case .noAccess:
-                message("No access to Music", button: "Open Settings") { model.controller.openAutomationSettings() }
+                message(PanelText.noAccess(player.source), button: "Open Settings") {
+                    model.controller.openAutomationSettings()
+                }
             case .stopped, .paused, .playing:
                 if let track = player.track {
                     VStack(spacing: 8) {
@@ -164,7 +168,7 @@ struct NotchView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Show Song in Music")
+            .accessibilityLabel(PanelText.showSong(player.source))
             Spacer(minLength: 0)
         }
         .frame(height: artworkSize)

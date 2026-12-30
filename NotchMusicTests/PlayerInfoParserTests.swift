@@ -51,4 +51,33 @@ final class PlayerInfoParserTests: XCTestCase {
         asNumber["Total Time"] = NSNumber(value: 223_000)
         XCTAssertEqual(PlayerInfoParser.parse(info("Playing", asNumber)).track?.duration, 223)
     }
+
+    // MARK: - Spotify
+
+    private let spotifyTrack: [AnyHashable: Any] = [
+        "Name": "Song", "Artist": "Band", "Album": "LP", "Duration": 331_560, "Playback Position": 59.5,
+    ]
+
+    func testSpotifyDurationIsInMilliseconds() {
+        let snapshot = PlayerInfoParser.parse(info("Playing", spotifyTrack), from: .spotify)
+        XCTAssertEqual(snapshot.status, .playing)
+        XCTAssertEqual(snapshot.track, TrackInfo(title: "Song", artist: "Band", album: "LP", duration: 331.56))
+    }
+
+    func testSpotifyIgnoresMusicsDurationKey() {
+        let snapshot = PlayerInfoParser.parse(info("Playing", fullTrack), from: .spotify)
+        XCTAssertEqual(snapshot.track?.duration, 0)
+    }
+
+    func testMusicIgnoresSpotifysDurationKey() {
+        XCTAssertEqual(PlayerInfoParser.parse(info("Playing", spotifyTrack)).track?.duration, 0)
+    }
+
+    func testSpotifyPausedAndStopped() {
+        XCTAssertEqual(PlayerInfoParser.parse(info("Paused", spotifyTrack), from: .spotify).status, .paused)
+        XCTAssertEqual(
+            PlayerInfoParser.parse(info("Stopped", spotifyTrack), from: .spotify),
+            PlayerSnapshot(status: .stopped, track: nil)
+        )
+    }
 }

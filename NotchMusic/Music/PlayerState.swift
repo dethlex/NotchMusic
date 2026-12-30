@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 final class PlayerState: ObservableObject {
+    /// The player everything below is about.
+    @Published var source: PlayerSource = .music
     @Published var status: PlaybackStatus = .notRunning
     @Published var track: TrackInfo?
     @Published var clock: PlaybackClock?

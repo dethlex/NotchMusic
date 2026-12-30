@@ -27,12 +27,14 @@ final class LiveEqualizerTests: XCTestCase {
     private var suite: String!
     private var defaults: UserDefaults!
     private var taps: [FakeAudioTap] = []
+    private var tapped: [PlayerSource] = []
     private var received: [[Float]?] = []
 
     override func setUp() {
         suite = "LiveEqualizerTests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)
         taps = []
+        tapped = []
         received = []
     }
 
@@ -42,7 +44,8 @@ final class LiveEqualizerTests: XCTestCase {
 
     private func equalizer(enabled: Bool = true, available: Bool = true) -> LiveEqualizer {
         defaults.set(enabled, forKey: LiveEqualizer.enabledKey)
-        let makeTap: (() -> AudioTap)? = available ? { [unowned self] in
+        let makeTap: ((PlayerSource) -> AudioTap)? = available ? { [unowned self] in
+            self.tapped.append($0)
             let tap = FakeAudioTap()
             self.taps.append(tap)
             return tap
@@ -55,7 +58,7 @@ final class LiveEqualizerTests: XCTestCase {
     private var runningTaps: Int { taps.filter(\.isStarted).count }
 
     func testItIsOffUntilTurnedOn() {
-        let equalizer = LiveEqualizer(defaults: defaults, makeTap: { FakeAudioTap() }, frameInterval: 3600)
+        let equalizer = LiveEqualizer(defaults: defaults, makeTap: { _ in FakeAudioTap() }, frameInterval: 3600)
         XCTAssertTrue(equalizer.isAvailable)
         XCTAssertFalse(equalizer.isEnabled)
     }
@@ -174,7 +177,7 @@ final class LiveEqualizerTests: XCTestCase {
         let first = equalizer(enabled: false)
         first.setEnabled(true)
         XCTAssertTrue(first.isEnabled)
-        let second = LiveEqualizer(defaults: defaults, makeTap: { FakeAudioTap() }, frameInterval: 3600)
+        let second = LiveEqualizer(defaults: defaults, makeTap: { _ in FakeAudioTap() }, frameInterval: 3600)
         XCTAssertTrue(second.isEnabled)
     }
 
@@ -196,5 +199,63 @@ final class LiveEqualizerTests: XCTestCase {
         XCTAssertEqual(runningTaps, 1)
         player.status = .stopped
         XCTAssertEqual(runningTaps, 0)
+    }
+
+    // MARK: - Two players
+
+    func testItListensToTheShownPlayer() {
+        let equalizer = equalizer()
+        equalizer.sourceChanged(.spotify)
+        XCTAssertTrue(taps.isEmpty)
+        equalizer.statusChanged(.playing)
+        XCTAssertEqual(tapped, [.spotify])
+    }
+
+    func testAnotherPlayerTakingThePanelMovesTheTap() {
+        let equalizer = equalizer()
+        equalizer.statusChanged(.playing)
+        received = []
+        equalizer.sourceChanged(.spotify)
+        XCTAssertEqual(tapped, [.music, .spotify])
+        XCTAssertFalse(taps[0].isStarted)
+        XCTAssertTrue(taps[1].isStarted)
+        XCTAssertEqual(received.count, 1, "the bars are released until the new player is heard")
+        XCTAssertNil(received[0])
+    }
+
+    func testTheOldPlayersSoundDoesNotReachTheBarsAfterASwitch() throws {
+        let equalizer = equalizer()
+        equalizer.statusChanged(.playing)
+        equalizer.sourceChanged(.spotify)
+        received = []
+        taps[0].send(TestSound.sine(1600))
+        equalizer.tick()
+        XCTAssertEqual(received.count, 1)
+        XCTAssertNil(received[0])
+    }
+
+    func testTheSamePlayerAgainDoesNotRestartTheTap() {
+        let equalizer = equalizer()
+        equalizer.statusChanged(.playing)
+        equalizer.sourceChanged(.music)
+        XCTAssertEqual(taps.count, 1)
+        XCTAssertEqual(taps[0].startCount, 1)
+    }
+
+    func testAPlayerSwitchWhileNothingPlaysStartsNothing() {
+        let equalizer = equalizer()
+        equalizer.statusChanged(.paused)
+        equalizer.sourceChanged(.spotify)
+        XCTAssertTrue(taps.isEmpty)
+    }
+
+    func testItFollowsThePlayersSource() {
+        let equalizer = equalizer()
+        let player = PlayerState()
+        equalizer.follow(player)
+        player.status = .playing
+        player.source = .spotify
+        XCTAssertEqual(tapped, [.music, .spotify])
+        XCTAssertEqual(runningTaps, 1)
     }
 }

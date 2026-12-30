@@ -3,15 +3,15 @@ import CoreAudio
 import Foundation
 import os
 
-/// Listens to what Music plays through a Core Audio process tap, without changing what is heard.
+/// Listens to what one player plays through a Core Audio process tap, without changing what is heard.
 /// macOS asks for the "System Audio Recording" permission; until it is given the tap delivers silence.
 @available(macOS 14.2, *)
-final class MusicAudioTap: AudioTap, @unchecked Sendable {
-    private static let musicBundleID = "com.apple.Music"
+final class PlayerAudioTap: AudioTap, @unchecked Sendable {
     private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
     private static let unknown = AudioObjectID(kAudioObjectUnknown)
     private static let maximumFrames = 8192
 
+    private let bundleID: String
     private let log = Logger(subsystem: "local.notchmusic.app", category: "audio")
     /// Building a tap can take seconds, so none of it runs on the main thread.
     /// Everything below `ioQueue` is touched on this queue only.
@@ -23,6 +23,10 @@ final class MusicAudioTap: AudioTap, @unchecked Sendable {
     private var aggregateID = unknown
     private var procID: AudioDeviceIOProcID?
     private var outputListener: AudioObjectPropertyListenerBlock?
+
+    init(bundleID: String) {
+        self.bundleID = bundleID
+    }
 
     func start(handler: @escaping (UnsafeBufferPointer<Float>, Double) -> Void) {
         setupQueue.async { [self] in
@@ -44,11 +48,11 @@ final class MusicAudioTap: AudioTap, @unchecked Sendable {
 
     private func build() {
         guard let handler else { return }
-        let processes = Self.musicProcesses()
+        let processes = Self.processes(of: bundleID)
         let output: AudioObjectID = Self.value(Self.systemObject, kAudioHardwarePropertyDefaultOutputDevice, Self.unknown)
         let outputUID = Self.string(output, kAudioDevicePropertyDeviceUID)
         guard !processes.isEmpty, !outputUID.isEmpty else {
-            log.info("nothing to tap: \(processes.count) Music audio processes, output known: \(!outputUID.isEmpty)")
+            log.info("nothing to tap: \(processes.count) audio processes of the player, output known: \(!outputUID.isEmpty)")
             return
         }
         let transport = Self.fourCC(Self.value(output, kAudioDevicePropertyTransportType, UInt32(0)))
@@ -146,13 +150,13 @@ final class MusicAudioTap: AudioTap, @unchecked Sendable {
 
     // MARK: - Core Audio properties
 
-    private static func musicProcesses() -> [AudioObjectID] {
+    private static func processes(of bundleID: String) -> [AudioObjectID] {
         var address = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(systemObject, &address, 0, nil, &size) == noErr else { return [] }
         var processes = [AudioObjectID](repeating: unknown, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(systemObject, &address, 0, nil, &size, &processes) == noErr else { return [] }
-        return processes.filter { string($0, kAudioProcessPropertyBundleID) == musicBundleID }
+        return processes.filter { string($0, kAudioProcessPropertyBundleID) == bundleID }
     }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

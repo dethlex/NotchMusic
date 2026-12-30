@@ -18,7 +18,7 @@ struct MusicArtwork: Equatable {
     var isStreamed = false
 }
 
-/// The only door to the Music app. Callers must check that Music is running first.
+/// The only door to a player, one bridge per player. Callers must check that the player is running first.
 protocol MusicBridge: Sendable {
     func fetchLive() async throws -> LiveSnapshot
     func fetchArtwork() async throws -> MusicArtwork
@@ -29,4 +29,6 @@ protocol MusicBridge: Sendable {
     func setFavorite(_ favorite: Bool) async throws
     /// Shows the current track in Music's own window.
     func revealTrack() async throws
+    /// The current track's own link in the player's app; nil when the player has none, as Music.
+    func trackLink() async throws -> URL?
 }
