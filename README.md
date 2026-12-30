@@ -1,7 +1,7 @@
 # NotchMusic
 
-Apple Music controls in the MacBook notch: artwork, track title, scrubbing,
-playback buttons, favorites, and lyrics that follow the music.
+Apple Music and Spotify controls in the MacBook notch: artwork, track title,
+scrubbing, playback buttons, favorites, and lyrics that follow the music.
 
 <img src="docs/screenshot.png" width="380" alt="The expanded NotchMusic panel">
 
@@ -9,19 +9,23 @@ playback buttons, favorites, and lyrics that follow the music.
 
 - **Collapsed**, the notch grows slightly wider: a small artwork on the left,
   equalizer bars on the right, tinted with the colour of the artwork. On pause
-  the bars rest at the bottom; when playback is stopped or Music is closed,
-  nothing is shown.
+  the bars rest at the bottom; when playback is stopped or the player is
+  closed, nothing is shown.
 - **When a new track starts**, a strip slides out under the notch for three
   seconds with the title and the artist.
 - **Hover over the notch** and the panel expands: artwork, title, artist and
   album, a progress bar you can scrub, and previous, play/pause and next
-  buttons. Click the artwork or the title to open the song on its album page in
-  Music.
+  buttons. Click the artwork or the title to open the song in the player: on
+  its album page in Music, by its own link in Spotify.
+- **Music or Spotify**, whichever plays. Start playing in the other app and the
+  panel follows; if both play, it shows the one that started later, and when
+  that one goes quiet, the one still playing. There is nothing to switch by
+  hand.
 - **A favorite star** to the right of the buttons: outlined when the track is
-  not a favorite, filled when it is.
+  not a favorite, filled when it is. Music only.
 - **Lyrics** under the buttons: the previous, current and next line.
-- **Live Equalizer**, off by default: the bars follow the real sound of Music
-  instead of running their own pattern. See
+- **Live Equalizer**, off by default: the bars follow the real sound of the
+  player instead of running their own pattern. See
   [Live Equalizer](#live-equalizer) for what it needs.
 - **A menu under the gear**: Show Lyrics, Announce Track Changes, Live
   Equalizer, Launch at Login, Quit.
@@ -34,7 +38,8 @@ expanded panel.
 - macOS 14 or later.
 - A MacBook with a notch. The panel lives only on the built-in display; with
   the lid closed it is hidden.
-- Apple's Music app. Browsers and other players are not supported.
+- Apple's Music app or the Spotify desktop app. Browsers and other players are
+  not supported.
 
 ## Installation
 
@@ -53,14 +58,18 @@ expanded panel.
 4. Allow NotchMusic to control Music when macOS asks. If you decline, the panel
    shows "No access to Music" and a button that opens the right section of
    System Settings.
+5. macOS asks the same about Spotify the first time something starts playing in
+   it while NotchMusic runs, and not before: a Spotify that only sits open is
+   never touched. If you decline, the panel stays with Music; with Music closed
+   it shows "No access to Spotify" and the same button.
 
 The released build is ad-hoc signed, without a developer certificate. Because
-of that, macOS asks for permission to control Music again after you install a
-new version, and may do the same for Live Equalizer.
+of that, macOS asks for permission to control each player again after you
+install a new version, and may do the same for Live Equalizer.
 
 ## What goes over the network
 
-Three things, and nothing else:
+Four things, and nothing else:
 
 - **Lyrics** come from [LRCLIB](https://lrclib.net), an open service. When the
   track changes, the app sends the title, artist, album and duration. With Show
@@ -76,11 +85,19 @@ Three things, and nothing else:
   name and goes through the artist's list of albums. A streamed track the
   catalogue does not have is shown without a picture. The catalogue is asked for a
   library track only when Music has no picture.
+- **Artwork of a Spotify track**: Spotify names the address of the picture, and
+  the app downloads it from Spotify's image servers (`scdn.co`,
+  `spotifycdn.com`), over https only, and only while Spotify is the player in
+  the panel. Nothing but the request for the picture itself is sent, and a
+  redirect is followed only to those same servers. When Spotify names no
+  picture for a track, such as a local file, or the picture cannot be
+  downloaded, Apple's catalogue is asked as described above.
 - **The album page** of a song: when you click the artwork or the title, the app
   asks the same catalogue search, American and then British, with the artist and
   the track title, or looks the album up in the artist's list, and Music opens the
   page it names. A song the catalogue does not have is shown with
-  Music's own command instead.
+  Music's own command instead. For a Spotify track nothing is asked: the app
+  opens the link Spotify itself gives for it.
 
 No account, key or identifier is involved in any of them, and nothing is kept on
 disk.
@@ -92,10 +109,10 @@ looks the same as without them.
 
 Out of the box the equalizer bars are an animation that knows nothing about
 the music. Check **Live Equalizer** under the gear and each of the four bars
-shows one band of what Music is playing, from bass on the left to treble on
-the right.
+shows one band of what the player in the panel is playing, from bass on the
+left to treble on the right.
 
-To do that the app has to listen to Music's output, so:
+To do that the app has to listen to that player's output, so:
 
 - macOS asks for the **System Audio Recording** permission the first time. You
   can change the answer later in System Settings → Privacy & Security →
@@ -103,7 +120,8 @@ To do that the app has to listen to Music's output, so:
 - While the app listens, macOS shows its purple recording dot beside the
   Control Center icon. That is every moment music plays, which is why the
   setting is off by default.
-- Only Music is listened to, never other apps or the microphone. The sound is
+- Only the player in the panel is listened to, Music or Spotify, never other
+  apps or the microphone. The sound is
   turned into four numbers in memory and thrown away: nothing is recorded,
   stored or sent anywhere.
 - The app listens only while the setting is on, music is playing and the
@@ -137,11 +155,15 @@ xcodebuild test -project NotchMusic.xcodeproj -scheme NotchMusic -destination 'p
 
 - The window is a borderless `NSPanel` above the menu bar; the interface is
   SwiftUI. While collapsed, the window lets clicks pass through.
-- The app talks to Music through AppleScript. It never launches Music on its
-  own: every request is made only if Music is already running.
-- Music announces track changes with a notification. The app polls the playback
-  position once a second while the panel is expanded and music is playing;
-  while collapsed it does not poll at all.
+- The app talks to Music and Spotify through AppleScript. It never launches
+  either on its own: every request is made only if the player is already
+  running.
+- Both players announce track changes with a notification. The app polls the
+  playback position once a second while the panel is expanded and music is
+  playing; while collapsed it does not poll at all.
+- A player that starts playing is asked for its state first, and the panel
+  switches only when the answer is there. Which player was shown last is
+  remembered for the next launch.
 
 ## Limitations
 
@@ -152,6 +174,9 @@ xcodebuild test -project NotchMusic.xcodeproj -scheme NotchMusic -destination 'p
   to the notch.
 - Music reports a new favorite with a delay of a couple of seconds. The star
   changes at once and goes back if Music never confirms the change.
+- Spotify tracks have no favorite star: Spotify's desktop app offers no way to
+  like a track from outside without signing in to its web service.
+- Spotify in a browser is not seen, only the desktop app.
 
 ## License
 

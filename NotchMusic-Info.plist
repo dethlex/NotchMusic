@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>NotchMusic reads the sound of Music to move the equalizer bars. Nothing is recorded or leaves this Mac.</string>
+	<string>NotchMusic reads the sound of the player it shows to move the equalizer bars. Nothing is recorded or leaves this Mac.</string>
 </dict>
 </plist>

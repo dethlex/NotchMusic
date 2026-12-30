@@ -11,6 +11,7 @@ private struct SilentBridge: MusicBridge {
     func setPosition(_ seconds: TimeInterval) async throws {}
     func setFavorite(_ favorite: Bool) async throws {}
     func revealTrack() async throws {}
+    func trackLink() async throws -> URL? { nil }
 }
 
 private struct FixedLyrics: LyricsProvider {
@@ -29,7 +30,7 @@ final class NotchViewRenderTests: XCTestCase {
         _ name: String, expanded: Bool, lyrics: SyncedLyrics? = nil, isShowcase: Bool = false,
         announcing: Bool = false, configure: (PlayerState) -> Void
     ) async throws {
-        let controller = MusicController(bridge: SilentBridge(), isMusicRunning: { false })
+        let controller = MusicController(bridge: SilentBridge(), isRunning: { _ in false })
         configure(controller.state)
         let suite = "NotchViewRenderTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -135,5 +136,21 @@ final class NotchViewRenderTests: XCTestCase {
         try await render("expanded-stopped", expanded: true) { $0.status = .stopped }
         try await render("expanded-not-running", expanded: true) { $0.status = .notRunning }
         try await render("expanded-no-access", expanded: true) { $0.status = .noAccess }
+    }
+
+    func testRendersSpotifyStates() async throws {
+        try await render("spotify-not-running", expanded: true) { state in
+            state.source = .spotify
+            state.status = .notRunning
+        }
+        try await render("spotify-no-access", expanded: true) { state in
+            state.source = .spotify
+            state.status = .noAccess
+        }
+        try await render("spotify-playing", expanded: true) { state in
+            self.playing(state)
+            state.source = .spotify
+            state.isFavorite = nil
+        }
     }
 }

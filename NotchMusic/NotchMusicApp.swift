@@ -23,10 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let catalogue = ITunesArtworkClient()
         let controller = MusicController(
-            bridge: AppleScriptMusicBridge(), artworkProvider: catalogue, songPages: catalogue,
-            isMusicRunning: {
-                !NSRunningApplication.runningApplications(withBundleIdentifier: MusicController.musicBundleID).isEmpty
-            }
+            bridge: AppleScriptMusicBridge(), spotify: SpotifyBridge(isRunning: { Self.isRunning(.spotify) }),
+            artworkProvider: catalogue, songPages: catalogue, isRunning: Self.isRunning, defaults: .standard
         )
         let lyrics = LyricsStore(provider: LRCLIBClient())
         lyrics.follow(controller.state)
@@ -44,9 +42,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.windowController = windowController
     }
 
-    private static func audioTapFactory() -> (() -> AudioTap)? {
+    nonisolated private static func isRunning(_ source: PlayerSource) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleID).isEmpty
+    }
+
+    private static func audioTapFactory() -> ((PlayerSource) -> AudioTap)? {
         guard #available(macOS 14.2, *) else { return nil }
-        return { MusicAudioTap() }
+        return { PlayerAudioTap(bundleID: $0.bundleID) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
